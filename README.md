@@ -29,6 +29,8 @@
 
 - v0.0.9（T05）共享单次控制请求保护 2s→10s，服务端 control RuntimeMaxSec 5s→15s，删除独立 read -t 2（保留长度校验）及 finalize 固定 0.5s buffer。退出请求使用 min(10s, 剩余预算)，1s 重试/5s waiting 轮询同源定义，末端等待最多取剩余预算一半；每次请求前重算，截止不续期，截止后的回复不接受。120s/150s/180s 及其他时间参数不变；admit/heartbeat/status 同享 10s 单次保护，仍遵守各自原有业务规则。直接调用服务端 request 不再自带读取期限，生产入口依赖 systemd 外层保护。需安全空闲双端升级并 daemon-reload 服务端；T06 用真实开关机与耗时证据验证候选参数。
 
+- Issue #2（原生 TCP Keepalive）：服务端公共 `nbd-export@.socket` 增加 `KeepAlive=yes`、`KeepAliveTimeSec=60s`、`KeepAliveIntervalSec=15s`、`KeepAliveProbes=6`。Linux TCP 检测空闲连接失效，非 persistent 的 qemu-nbd 自然退出，systemd 继续持有监听入口；Heartbeat 仍只用于观测，现有准入、退出事实交接、失败阻断及人工 unlock 规则不变。不新增常驻组件或生产依赖，不调整全局 sysctl。2026-12-05 隔离实机验证已覆盖健康空闲、约 90s 数据通道黑洞恢复，以及持续黑洞 OFF/ON 对照、QEMU 自主退出与 `close_timeout` 结算；完整报文审核、竞争准入、受控恢复及公共模板部署回归尚待完成。约 150s 是空闲连接持续无应答的估算，不是所有 I/O 故障的回收上限。安全空闲时更新模板、daemon-reload 并重启相应数据 socket，新连接才继承参数。详见[最小实机部署设计 §3.3](docs/MINIMAL-DEPLOYMENT-DESIGN.md#33-原生-tcp-失效连接检测与回收)。本次不调整版本号。
+
 ## 仓库与验证
 
 - `client/`、`server/` 对应目标主机的根文件系统路径。两个脚本分别位于 `usr/local/libexec/nbd-monitor` 和 `usr/local/libexec/nbd-server`。

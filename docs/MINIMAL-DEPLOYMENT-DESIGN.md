@@ -10,6 +10,12 @@
 
 > **目标：以尽可能薄的实机接入层验证 NBD 的连接、读写、正常退出、事实记录和再次连接。**
 
+## Issue #2 接入增补：原生 TCP Keepalive
+
+2026-12-02 的 IncusD 异常退出案例暴露了空闲 TCP 静默失联后旧 QEMU 可能长期残留的问题。本次在 v0.0.9 冻结业务代码基础上，仅向公共 `server/etc/systemd/system/nbd-export@.socket` 的 `[Socket]` 增加四项原生 Keepalive 配置（见 §3.3；功能提交 [`f6a78ff`](https://github.com/SiliCAT/nbd-monitor/commit/f6a78ff9d22d170c48f0b6a0244987d6ba8dbd52)，关联 [Issue #2](https://github.com/SiliCAT/nbd-monitor/issues/2)）。不改变版本标识、客户端、控制通道、Heartbeat、Close Exchange、状态格式或业务时限；不增加监控进程、强制回收、自动 unlock、全局 sysctl 或生产依赖。Issue #1 的配置与生命周期解耦不属于本次范围。
+
+2026-12-05 使用隔离端口 10990、未挂载测试设备 nbd1 和独立 128 MiB QCOW2，在 Debian trixie、systemd 257.13、QEMU 10.0.13 环境中验证实例级等效配置：正常空闲、短时黑洞恢复、持续黑洞 OFF/ON 对照、原生退出及异常结算均取得实机证据。公共模板修订已提交，但该模板部署回归、持续黑洞完整 PCAP 审核、RST 对照、竞争准入、受控恢复及生产恢复尚未完成，不将本次提交等同于专项最终验收。
+
 ## v0.0.9 接入增补
 
 遵循上位契约 T05 D01～D07：共享请求保护 10s，服务端 control RuntimeMaxSec=15s，取消独立读取超时，删除客户端 0.5s buffer，finalize 单次请求和末端等待服从原 150s 剩余预算。正常轮询/重试仍为 5s/1s，120s/150s/180s 及其余参数不变；各计时起点不同。唯一 systemd 单元变更为 nbd-control@.service 的 RuntimeMaxSec，安全空闲双端部署后服务端执行 systemctl daemon-reload；直接运行 request 需外部保护。历史时间表的旧通信时限以本节为准。T06 获取实际耗时并执行真实开关机综合验收。
@@ -143,6 +149,35 @@ nbd-scan.timer → nbd-scan.service → scan → 观察与超时结论
 
 任何入口均不得因报告异常、观察超时或 E08 完成而自动杀死 QEMU、执行 Reset 或修改镜像。旧进程残留时保留现场，不能通过忽略资源占用来保证重新连接。
 
+### 3.3 原生 TCP 失效连接检测与回收
+
+**定位。** 数据 TCP 连接的存活检测属于 Linux TCP 层；QEMU 负责导出及原生退出，systemd 管理监听入口，NBD-Monitor 负责事实记录、生命周期裁定和资源准入。应用 Heartbeat 仅为独立控制通道的运行期观测，不代替 TCP Keepalive，也不因观察缺口主动杀死 QEMU 或断开设备。
+
+在公共数据 socket 模板 `nbd-export@.socket` 的 `[Socket]` 中保留 `ListenStream`、`Accept=no`、`FlushPending=yes` 和原服务映射，仅增加：
+
+```ini
+KeepAlive=yes
+KeepAliveTimeSec=60s
+KeepAliveIntervalSec=15s
+KeepAliveProbes=6
+```
+
+监听 socket 的 Keepalive 设置由 Linux 继承至 QEMU 接受的数据连接。配置加载不等于继承已证实，应通过实际 `ESTABLISHED` 连接的 `ss -ntoip` 输出（`timer:(keepalive,...)`）及必要的抓包核验。控制 socket 和全局 TCP 参数保持不变。
+
+| 参数 | 选择依据 |
+|---|---|
+| 60s 空闲时间 | 允许正常空闲，避免频繁探测；健康连接实测相邻探测间隔约 61.4～61.7s。 |
+| 15s 重试间隔 | 无应答时有节制地重试，短时黑洞实测约 15.104s。 |
+| 6 次探测 | 为暂时性网络故障保留恢复机会；持续黑洞实测未应答计数达到 6。 |
+
+**原生退出路径。** 在持续空闲失联且探测耗尽时，Linux TCP 使数据 socket 超时，非 persistent、单连接的 qemu-nbd 随后自然退出；systemd 的 `Accept=no` 监听 socket 继续存在。旧数据连接消失、QEMU 进程退出与监听入口 `LISTEN` 可以同时成立，`CLOSE_WAIT` 不是该实验的稳定终态。没有准入保护的等效原生架构可由下一次连接触发新导出；本项目仍要求 `export` 在资源锁内复核有效准入。监听存在不代表资源可用。
+
+**结算边界。** 原有 `ExecStopPost=finish` 记录 QEMU 的退出及释放事实。QEMU 成功退出且确认进程释放时，沿用原有 closing 窗口；缺少有效客户端 close/confirm 时到期裁定 `blocked/failed`、`reason=close_timeout`。非成功的 QEMU 退出事实或未确认释放按现有规则处理（若尚未阻断，则 `server_exit_unconfirmed`）。已有失败裁定不因迟到事实而改为 normal。仅凭 QEMU 成功退出、端口重新纯监听或 Heartbeat 可达，不得认定双端 normal 或自动开放新准入。旧客户端设备可能仍非零容量、服务仍 active；人工恢复须确认旧客户端停止使用并安全解除连接，同时核实旧 QEMU、镜像、旧数据连接及监听队列，才允许按现有契约显式 unlock。原始失败记录保留。
+
+**实机证据摘要（2026-12-05）。** 在同一隔离资源、冻结 v0.0.9 代码及实例级 socket 配置下，无 Keepalive 的约 187s 空闲黑洞期间旧连接和 QEMU 持续存活，撤销规则后原连接读取并 normal 退出；启用 Keepalive 时约 90s 黑洞中三次探测未应答，撤销规则后原 Session/Run 恢复、直接读取成功并 normal 退出。持续黑洞时六次未应答计数耗尽，QEMU 报告 `Unable to read from socket: Connection timed out`，随后 `qemu_result=success`、`qemu_code=exited`、`qemu_status=0`、`released=yes`；在黑洞尚未撤销时，120.722s 后获得 `final result=failed reason=close_timeout`。旧客户端 nbd1 仍显示 128 MiB，资源状态为 blocked。该轮自故障注入至 QEMU 超时约 146.7s，距最后有效 ACK 约 151s（采样估算）。持续黑洞完整报文审核和受控恢复尚待验收。
+
+**适用边界。** 60s + 6 × 15s ≈ 150s 仅描述空闲连接持续无应答时的理论检测尺度，受已有空闲时间、计时调度和实际网络行为影响；并非所有 TCP 或 NBD I/O 故障的硬期限。存在未确认数据、进行中读写、存储阻塞、真实整机失联、其他内核或 QEMU 版本时的行为不得由本轮实验外推为已验收。实验工具 tcpdump/nftables 只用于取证和故障注入，不是生产依赖。完整验收证据另行归档，不在本节复制一次性日志。
+
 ## 4. 客户端最小接入
 
 ### 4.1 原生生命周期职责
@@ -210,6 +245,8 @@ monitor 启动并报告 READY
 本阶段取消补做、Reset、镜像维护预算，无需为它们预设 270s/300s 等外部超时。所有正式超时仍需结合实际 systemd 阶段语义验证。
 
 原生 stop 作业结束意味着 finalize 已返回或被 systemd 终止，不等于双端退出成功。必须匹配本轮 native Invocation / Session / Run 的 final 与 Journal；缺失或异常终止为未确认。不得在原生 hook 中同步等待 monitor 停止，否则会违反逆序停止依赖。
+
+**Issue #2 原生时间体系增补。** 数据 TCP 空闲探测 60s、无应答间隔 15s、最多 6 次，与应用 Heartbeat 10s/30s 观测、控制请求 10s/15s 外层保护及原有 120s/150s/180s 生命周期时限相互独立。TCP 探测耗尽可能产生原生 QEMU 退出事实；只有现有状态机处理有效 close 或成功 finish 并进入 closing，才启动相应 120s 业务窗口。不得把约 150s 原生检测尺度与 120s 业务窗口合并为新的 270s 硬超时，也不因此改变原有计时起点或截止规则。实测 `qemu_finished` 至 `final close_timeout` 为 120.722s，与原 120s 窗口和扫描调度一致。
 
 ## 6. 极简配置、状态和日志
 
@@ -291,6 +328,8 @@ nbd0 192.0.2.10 TEST port=10920
 按现有根文件系统映射目录进行最小人工部署，不开发安装器。仓库直接提供正式文件名，无需转换后缀；相应实现与单元通过审核后，按目标环境填写配置并部署到隔离验收环境。不允许直接复制整个 v0.0.1 基底到生产根目录；特别禁止在活动挂载期间替换或重启 monitor、原生 nbd@ 或 export 服务。
 
 部署失败时停止在隔离环境中诊断，保留证据。未确认旧资源安全释放，不继续启动新导出、不覆盖镜像。历史生产版本可从 `archive/v0.4.2-M0` 获取；回退应在安全停机且确认无活动连接后进行，不能混用状态文件及协议。
+
+**Issue #2 模板更新与回退。** 对已部署资源，先安排对应客户端正常退出、确认无挂载/设备占用、旧 QEMU 退出、无旧数据连接及排队连接，且资源准入状态为 available；保持无并发新连接的维护窗口。只替换服务端 `/etc/systemd/system/nbd-export@.socket`，检查可能覆盖它的实例级 drop-in；执行 `systemctl daemon-reload`，再按需重新启动安全空闲的 `nbd-export@PORT.socket`（PORT 替换为实际端口）。仅 daemon-reload 不会重建现有监听 socket，也不会更改已经建立的数据连接。不得在活动导出期间重启 socket；控制通道、scan 和无关资源不需要重启。使用 `systemctl show nbd-export@PORT.socket -p Accept -p FlushPending -p KeepAlive -p KeepAliveTimeUSec -p KeepAliveIntervalUSec -p KeepAliveProbes` 检查有效配置，新建连接后使用 `ss -ntoip` 核实 QEMU 所持数据 socket 的 Keepalive 定时器，并验证正常退出及再次准入。回退时同样先进入安全空闲维护窗口，恢复原模板及必要的实例配置、daemon-reload、重启相应 socket 并核验实际有效参数。公共模板部署验收时应先撤销本次实验使用的专用 runtime drop-in，避免以实例覆盖掩盖公共模板的真实效果；不改变全局 sysctl。
 
 ## 8. 最小实机接入契约 MD01～MD15
 
