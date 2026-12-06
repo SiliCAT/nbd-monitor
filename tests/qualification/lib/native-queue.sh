@@ -22,7 +22,20 @@ exec 7</run/nbd-server/registry.lock
 flock -x -w 10 7 || bad 'G busy'
 exec 8<"$d/lock"
 flock -x -w 10 8 || bad 'R busy'
-trap 'exec 3>&- 4>&-; flock -u 8 || :; flock -u 7 || :' EXIT
+native_inflight=0
+cleanup() {
+    local rc=$?
+    trap - EXIT
+    exec 3>&- 4>&-
+    flock -u 8 || :
+    flock -u 7 || :
+    if ((native_inflight)); then
+        echo 'NQ SAFETY STOP: submitted native operation not confirmed settled' >&2
+        exit 13
+    fi
+    exit "$rc"
+}
+trap cleanup EXIT
 prop() { systemctl show --no-pager -p "$2" --value "$1"; }
 quiet() {
     local a m c j
@@ -55,7 +68,7 @@ queued() {
 }
 hashes() {
     local f
-    sha256sum "$ps" "$d/publication" "$d/ownership"
+    sha256sum "$ps" "$d/publication" "$d/ownership" || return 1
     for f in "$d/current" "$d"/*.state "$d"/runs/*.state; do
         [[ ! -f $f ]] || sha256sum "$f" || return 1
     done
@@ -68,6 +81,15 @@ grep -Fxq publish=yes "$ps" || unsafe 'not published'
 rid=$(sed -n 's/^resource_id=//p' "$ps")
 [[ $rid =~ ^[a-f0-9]{32}$ ]]
 grep -Fxq "resource_id=$rid" "$d/publication" && grep -Fxq "resource_id=$rid" "$d/ownership" || unsafe 'identity mismatch'
+for key in boot epoch publication; do
+    value=$(sed -n "s/^$key=//p" "$d/publication")
+    [[ $value =~ ^[a-f0-9]{32}$ ]] || unsafe "invalid $key"
+    grep -Fxq "$key=$value" "$d/ownership" || unsafe "owner $key mismatch"
+    if [[ $key != publication ]]; then grep -Fxq "$key=$value" /run/nbd-server/boot || unsafe "runtime $key mismatch"; fi
+done
+grep -Fxq mode=managed "$d/ownership" || unsafe 'owner mode'
+identity=$(stat -Lc '%d:%i' -- "$image") || unsafe 'image identity unreadable'
+grep -Fxq "dev=${identity%:*}" "$d/publication" && grep -Fxq "ino=${identity#*:}" "$d/publication" || unsafe 'image identity changed'
 if [[ $mode == flush ]]; then
     grep -Fxq protection=clear "$ps" && grep -Fxq kind=idle "$d/ownership" && [[ ! -e $d/current ]] || unsafe 'flush precondition'
 else
@@ -76,6 +98,12 @@ else
     sid=$(sed -n 's/^protect_session=//p' "$ps")
     [[ $sid =~ ^[a-f0-9]{32}$ && $(cat "$d/current") == "$sid" ]] || unsafe 'fault identity'
     [[ $(sed -n '6p' "$d/$sid.state") == blocked && $(sed -n '15p' "$d/$sid.state") == failed ]] || unsafe 'fault state'
+    for key in boot epoch publication session; do
+        if [[ $key == session ]]; then value=$sid; else value=$(sed -n "s/^$key=//p" "$d/publication"); fi
+        grep -Fxq "protect_$key=$value" "$ps" || unsafe "protected $key mismatch"
+    done
+    grep -Fxq "protect_image=$image" "$ps" || unsafe 'protected image mismatch'
+    grep -Fxq "session=$sid" "$d/ownership" || unsafe 'protected owner mismatch'
 fi
 check quiet
 check up
@@ -102,8 +130,10 @@ wait_for wrapper || bad 'blocked export wrapper not observed'
 # Stop/Restart is asynchronous ONLY to let go of R before systemd waits for Finish.
 # Never call a blocking native stop/restart while holding R.
 if [[ $mode == stop-start ]]; then
+    native_inflight=1
     systemctl stop --no-block "$sock" || bad 'stop submission failed'
 elif [[ $mode == restart ]]; then
+    native_inflight=1
     systemctl restart --no-block "$sock" || bad 'restart submission failed'
 fi
 flock -u 8
@@ -111,12 +141,14 @@ flock -u 8
 # rejects any wrapper that runs before systemd stops it.
 if [[ $mode == stop-start ]]; then
     wait_for down || bad 'native stop did not finish'
+    native_inflight=0
     printf 'NQ_STOP_BOUNDARY listener=absent protection=%s\n' "$(sed -n 's/^protection=//p' "$ps")"
     [[ $(hashes) == "$baseline" ]] || unsafe 'authority changed at stop boundary'
 elif [[ $mode == restart ]]; then
     # Requiring a different inode + settled jobs avoids accepting the pre-restart listener.
     restored() { local x; x=$(listener) && [[ $x != "$old" ]] && up && quiet; }
     wait_for restored || bad 'restart not settled with new listener'
+    native_inflight=0
 else
     wait_for quiet || bad 'denied activation did not settle'
 fi
@@ -141,8 +173,11 @@ printf 'probe_artifacts=%s\n' "$tmp"
 if [[ $mode == stop-start ]]; then
     # Deliberately separate the stop boundary from restoration. No simulated product
     # transition or claim of crash recovery; keep blocked on any failure.
-    systemctl start "$sock" || bad 'native restore failed; preserve Blocked'
+    native_inflight=1
+    systemctl start --no-block "$sock" || bad 'native restore submission failed; preserve Blocked'
     wait_for up || bad 'restore not settled'
+    wait_for quiet || bad 'service not quiet after restore'
+    native_inflight=0
 fi
 wait_for quiet || bad 'service not quiet'
 flock -x -w 10 8 || bad 'R reacquire'

@@ -22,7 +22,7 @@ NQ 操作在固定专用实验服务器内执行，使用已分配端口、精�
 | NQ05 | 观察 Stop 成功但未 Start 的真实中间事实，原保护 hash 不变 | 尚未实施 transition，不能声称实际命令中断诊断/重试或注入 Start 失败验收 |
 | NQ06 | FlushPending 后同资源真实新 Core；Reset 后原 Blocked 不允许 Admission | 合法 Unlock 后同 Publication 直接连接与两个独立客户端旧连接竞争 |
 
-不建立合成 transition 到部署环境，不通过直接编辑 Protection/Ownership/Session 测试解锁。NQ05 的真正故障/诊断/重试以及 NQ06 的 Unlock 正向路径等待产品实现之后，在新样本上实施。若 Stop/Restart 失败，保留 Blocked 和实际 Socket，明确 INCONCLUSIVE，不盲目恢复。未知原生或共享执行结果则停止后续变更。测试脚本的 probe fd 由进程退出关闭，不杀旧 QEMU；原生 Job 可能仍在处理，因此不可把本地退出视为远端停止的证明。R09 不解除此样本；随后若执行已批准冷启动，原持久保护必须保持，冷启动前证据另存。
+不建立合成 transition 到部署环境，不通过直接编辑 Protection/Ownership/Session 测试解锁。NQ05 的真正故障/诊断/重试以及 NQ06 的 Unlock 正向路径等待产品实现之后，在新样本上实施。若 Stop/Restart 失败，保留 Blocked 和实际 Socket，不盲目恢复。已经提交原生状态变更而不能核实 Job/原生状态已收敛时，以 SAFETY STOP 阻断后续变更；已知安静边界上的证据不足记 INCONCLUSIVE。测试脚本的 probe fd 由进程退出关闭，不杀旧 QEMU；原生 Job 可能仍在处理，因此不可把本地退出视为远端停止的证明。R09 不解除此样本；随后若执行已批准冷启动，原持久保护必须保持，冷启动前证据另存。
 
 ## 3. 策略裁定
 
