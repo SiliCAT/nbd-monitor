@@ -80,10 +80,22 @@ expect_fail "$srv" add 10921 --image "$tmp/image1" --export DUP --mode native
 "$srv" show 10920 | grep -q 'status=available'
 expect_fail "$srv" modify 10920 --mode managed
 check_reply "1 rejected $sid1 - not_published" 1 admit 10920 "$sid1" TEST2 client
+# If the No rename is visible but directory sync fails, the closed
+# publication authority must remain; no static Modify may pass.
+expect_fail env PATH="$tmp/bin:$PATH" REAL_SYNC="$real_sync" MOCK_SYNC_FAIL=dir MOCK_SYNC_DIR="$NBD_SERVER_PERSISTENT" "$srv" unpublish 10920
+grep -qx gate=closed "$NBD_SERVER_RUNTIME/port-10920/publication"
+expect_fail "$srv" modify 10920 --export BAD
 "$srv" unpublish 10920
 "$srv" remove 10920
 [[ ! -e $pstate ]]
+listing=$("$srv" list)
+[[ -z $listing ]]
+# A bare lock may be omitted, but additional residual evidence must remain visible.
+touch "$NBD_SERVER_RUNTIME/port-10920/transition"
+"$srv" list | grep -q 'port=10920 .*unknown'
+rm -- "$NBD_SERVER_RUNTIME/port-10920/transition"
 echo 'PASS registry, publish, static separation, native control rejection (mocked)'
+echo 'PASS durable No before runtime retirement; empty shell hidden, residual visible'
 "$srv" add 10921 --image "$tmp/image2" --export MAN --mode managed
 "$srv" publish 10921
 d=$NBD_SERVER_RUNTIME/port-10921

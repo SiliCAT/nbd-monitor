@@ -9,7 +9,12 @@ declare -A hc=() observation=()
 
 observer_expectation() {
     expectation=unknown
-    if ! exists "$observer_config"; then expectation=no; return; fi
+    if ! exists "$observer_config"; then
+        # No installation is Disabled, but an already established record
+        # for this Run is evidence that the expectation has become unknown.
+        if ! exists "$observation_path" && ! exists "$observation_path.lock"; then expectation=no; fi
+        return
+    fi
     safe_dir "$observer_config" || return 0
     record_read "$observer_config/$port.conf" hc "${hconfig_keys[@]}" || return 0
     [[ ${hc[port]} == "$port" && ${hc[resource_id]} == "${state[resource_id]}" &&
@@ -81,7 +86,7 @@ observer_sample() {
             [publication]="${state[publication]}" [session]="$current" [run]="${state[run]}" [expectation]=yes
             [start_cs]="$observation_start" [last_cs]=- [gap]=no [last_source]=export)
     fi
-    local baseline=${observation[last_cs]} event= gap_event=no recovery_event=no gap_elapsed=0
+    local baseline=${observation[last_cs]} old_source=${observation[last_source]} gap_event=no recovery_event=no gap_elapsed=0
     [[ $baseline != - ]] || baseline=$observation_start
     if (( now - baseline >= heartbeat_gap_window )) && [[ ${observation[gap]} == no ]]; then
         observation[gap]=yes
@@ -92,13 +97,12 @@ observer_sample() {
         observation[last_cs]=$now observation[last_source]=heartbeat observation[gap]=no
     fi
     record_save "$observation_path" observation "${hkeys[@]}" || return 1
-    if [[ $gap_event == yes ]]; then observer_log heartbeat_gap "elapsed_cs=$gap_elapsed"; fi
-    if [[ $recovery_event == yes ]]; then observer_log heartbeat_recovered "elapsed_cs=$((now - baseline))"; fi
+    if [[ $gap_event == yes ]]; then observer_log heartbeat_gap "elapsed_cs=$gap_elapsed last_source=$old_source"; fi
+    if [[ $recovery_event == yes ]]; then observer_log heartbeat_recovered "elapsed_cs=$((now - baseline)) last_source=$old_source"; fi
 }
 # Read-only projection, called only after R is released. Never create records.
 observer_view() {
     observation_status=not_applicable
-    if [[ ${pub[mode]:-} != managed ]]; then return 0; fi
     if [[ -z $current || ${state[phase]} != active ]]; then return 0; fi
     observation_status=unknown
     [[ ${observation_path:-} != "" ]] || return 0

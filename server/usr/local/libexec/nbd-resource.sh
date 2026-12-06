@@ -597,6 +597,16 @@ show_resource() {
         "$([[ $view_reason == - ]] && printf available || printf unavailable)" "$view_reason" \
         "$view_mode" "$view_phase" "$view_session" "$view_run" "$observation_status"
 }
+# Only an empty, trusted runtime shell can be ignored. Keep all residual
+# authority and history visible; an unreadable directory is not empty.
+empty_runtime_shell() (
+    local d=$1
+    safe_dir "$d" && safe_file "$d/lock" && safe_dir "$d/runs" &&
+        [[ -r $d && -x $d && -r $d/runs && -x $d/runs ]] || exit 1
+    shopt -s nullglob dotglob
+    local -a entries=("$d"/*) runs=("$d/runs"/*)
+    [[ ${#entries[@]} == 2 && ${#runs[@]} == 0 ]]
+)
 list_resources() {
     require_epoch; load_config
     local p d
@@ -609,9 +619,7 @@ list_resources() {
             # A normal retired or failed-add empty runtime shell owns no resource.
             # Never hide persistent/current/publication/ownership or history.
             if [[ ! ${ids[$p]+set} ]] && ! exists "$persistent/$p.state" &&
-                [[ $d == "$runtime/port-$p" ]] && safe_dir "$d" &&
-                safe_file "$d/lock" && safe_dir "$d/runs" &&
-                [[ -z $(find "$d" -mindepth 1 ! -path "$d/lock" ! -path "$d/runs" -print -quit) ]]; then
+                [[ $d == "$runtime/port-$p" ]] && empty_runtime_shell "$d"; then
                 continue
             fi
             all[$p]=1
