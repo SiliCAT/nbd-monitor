@@ -1,8 +1,10 @@
 # nbd-monitor
 
-**开发分支 iteration/v0.1.0 — R03 集中代码候选；R02 主体实机通过，R03 待 R04 实机验收，不用于生产。**
+**开发分支 iteration/v0.1.0 — M1 工作原型已冻结（c923c60）；M2 尚未准入，不用于生产。**
 
-本分支目标版本 `0.1.0`。新架构、实施计划及本轮实验入口见 [实施路线](docs/IMPLEMENTATION-AND-VALIDATION.md)、[R01 实验部署](docs/R01-EXPERIMENTAL-DEPLOYMENT.md)、[R02 实机验收成果](docs/R02-LIVE-VALIDATION-2026-12-06.md)、[R03 实验部署及修订](docs/R03-EXPERIMENTAL-DEPLOYMENT.md)。原 v0.0.9 说明保留作历史基线，不适用于本分支的持久状态、发布、解锁及 Observer 部署。
+本分支目标版本 `0.1.0`。新架构、实施计划及本轮实验入口见 [实施路线](docs/IMPLEMENTATION-AND-VALIDATION.md)、[R01 实验部署](docs/R01-EXPERIMENTAL-DEPLOYMENT.md)、[R02 实机验收成果](docs/R02-LIVE-VALIDATION-2026-12-06.md)、[R03 实验部署及修订](docs/R03-EXPERIMENTAL-DEPLOYMENT.md)、[R04 实机回执](docs/R04-LIVE-VALIDATION-2026-12-06.md)、[R05 实机回执](docs/R05-LIVE-VALIDATION-2026-12-06.md)。
+
+阶段正式成果：[M1 工作原型冻结声明](docs/M1-WORKING-PROTOTYPE.md) · [M2 生产准入台账](docs/M2-QUALIFICATION-BACKLOG.md)。冻结代码 SHA 为 `c923c60050e419240ae24e6c3dd7ecede2d3fcac`；文档归档提交不替代实测底本。原 v0.0.9 说明保留作历史基线，不适用于本分支的持久状态、发布、解锁及 Observer 部署。
 
 ---
 
