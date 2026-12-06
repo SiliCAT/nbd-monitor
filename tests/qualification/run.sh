@@ -6,6 +6,7 @@ umask 077
 HERE=$(cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 source "$HERE/lib/common.sh"
+source "$HERE/lib/evidence.sh"
 source "$HERE/cases.sh"
 usage() {
     echo 'run.sh --list | --all | --group Q01,Q05 | --regression RESULTS.tsv [--group Q...] [--execute] [--shared]'
@@ -68,6 +69,7 @@ export OUT
 printf 'Evidence directory: %s\n' "$OUT"
 printf 'case_id\tq\tscope\tresult\trc\tseconds\treason\n' > "$OUT/results.tsv"
 printf 'port\tcase_id\timage\n' > "$OUT/allocations.tsv"
+printf 'case_id\texpected_ports\tcaptured_ports\tserver_rc\tclient_rc\tstatus\n' > "$OUT/evidence.tsv"
 printf 'product=%s\ntools=%s\nserver=%s\nclient=%s\ndata=%s\n' "$PRODUCT" "$(git rev-parse HEAD)" "$SERVER" "$CLIENT" "$DATA" > "$OUT/run-info"
 # Preflight is deliberately read-only. No automatic repair of a changed site.
 set +e
@@ -116,6 +118,7 @@ for line in "${plan[@]}"; do
     case $result in PASS|DEFERRED) ;; *) bad=1 ;; esac
 done
 cat "$OUT/results.tsv"
+cat "$OUT/evidence.tsv"
 awk -F '\t' 'NR>1{n[$4]++} END{for(k in n)print k,n[k]}' "$OUT/results.tsv" | sort
 echo "Evidence: $OUT; images: $IMG. No automatic cleanup/unlock."
 exit "$bad"

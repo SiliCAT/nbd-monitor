@@ -59,7 +59,7 @@ observer_off() {
 }
 history_hash() { S bash -se <<'HASH'
 set -euo pipefail
-for p in {10930..10937}; do sha256sum "/var/lib/nbd-server/resources/$p.state"; done
+for p in {10930..10937} 11052 11053; do sha256sum "/var/lib/nbd-server/resources/$p.state"; done
 HASH
 }
 verify_code() {
@@ -79,7 +79,9 @@ verify_code() {
 # Verify historical definitions and immutable protection on every case; reject any foreign or unknown registry.
 # New M2 resources must refer to explicit test directories; do not authorize orphan conflicts.
 inventory() {
-    S bash -se -- "$HIST" <<'INV' || return 1
+    local listing
+    listing=$(S bash -se -- "$HIST" "$SRV" <<'INV'
+
 set -euo pipefail
 h=$1
 awk -v h="$h" '
@@ -91,32 +93,50 @@ BEGIN{n=split("native core observer reserve expire close fault late",names)}
   else if(p<11040||p>11299||p==11120||path!~/^\/srv\/images\.nbd\/M2\.[a-zA-Z0-9]+\/[a-zA-Z0-9.-]+\.qcow2$/)exit 1
 }
 END{for(p=10930;p<=10937;p++)if(!ok[p])exit 1}' /etc/nbd-server.conf
+"$2" list
 INV
-    local listing
-    listing=$(N list) || return 1
+    ) || return 1
     printf '%s\n' "$listing"
     # An unknown/orphan may conceal a shared conflict. Conservative stop, not a repair.
     [[ $listing != *'reason=unknown'* && $listing != *'resource_id=-'* ]] || return 1
 }
 guard_shared() {
     [[ ! -e $OUT/STOP ]] || safety 'previous shared stop'
-    inventory || safety 'registry or resource authority unknown'
-    [[ $(history_hash) == "$(cat "$OUT/history.sha256")" ]] || safety 'historical protection changed'
-    S systemctl is-active --quiet nbd-initialize.service || safety 'initialize inactive'
-    S systemctl is-active --quiet nbd-scan.timer || safety 'scan timer inactive'
-    S systemctl is-active --quiet nbd-control.socket || safety 'control socket inactive'
-    # Fail closed on code/unit files changed since the audited preflight.
-    [[ $(installed_hashes) == "$(cat "$OUT/installed.sha256")" ]] || safety 'installed code or loaded unit layout changed'
-    S findmnt --mountpoint /srv/images.nbd >/dev/null || safety 'image volume missing'
-    [[ $(S ip -4 -o addr show scope global | awk '$4 ~ /^172\.19\.19\./ {split($4,a,"/"); print a[1]}') == "$DATA" ]] || safety 'server address changed'
+    local snap
+    snap=$(mktemp "$OUT/${CASE:-preflight}.guard.XXXXXXXX") || safety 'guard evidence file'
+    inventory > "$snap" 2>&1 || { cat "$snap"; safety 'registry or resource authority unknown'; }
+    # Keep full inventory as an independent artifact, not repeated terminal output.
+    local actual
+    actual=$(history_hash) || safety 'history hash read failed'
+    printf '\n--- history ---\n%s\n' "$actual" >> "$snap"
+    [[ $actual == "$(cat "$OUT/history.sha256")" ]] || safety 'historical protection changed'
+    S bash -se -- "$DATA" <<'GUARD' >> "$snap" 2>&1 || { cat "$snap"; safety 'shared units, volume or address changed'; }
+set -euo pipefail
+for u in nbd-initialize.service nbd-scan.timer nbd-control.socket; do
+    systemctl is-active --quiet "$u"
+    printf 'active=%s\n' "$u"
+done
+findmnt --mountpoint /srv/images.nbd
+[[ $(ip -4 -o addr show scope global | awk '$4 ~ /^172\.19\.19\./ {split($4,a,"/"); print a[1]}') == "$1" ]]
+GUARD
+    actual=$(installed_hashes) || safety 'installed code/unit read failed'
+    printf '\n--- installed ---\n%s\n' "$actual" >> "$snap"
+    [[ $actual == "$(cat "$OUT/installed.sha256")" ]] || safety 'installed code or loaded unit layout changed'
+    printf 'GUARD PASS snapshot=%s\n' "$snap"
 }
 installed_hashes() {
-    S sha256sum /usr/local/libexec/nbd-server /usr/local/libexec/nbd-resource.sh /usr/local/libexec/nbd-observer.sh \
-       /etc/systemd/system/nbd-{initialize.service,control.socket,control@.service,export@.socket,export@.service,scan.service,scan.timer,observer-scan.service} || return 1
-    C sha256sum /usr/local/libexec/nbd-monitor /etc/nbd-monitor.conf \
-       /etc/systemd/system/nbd@.service.d/{monitor.conf,timeout.conf} /etc/systemd/system/nbd-monitor@.service || return 1
-    S systemctl cat nbd-initialize.service nbd-control.socket nbd-control@.service nbd-export@.socket nbd-export@.service nbd-scan.service nbd-scan.timer nbd-observer-scan.service || return 1
-    C systemctl cat nbd@nbd0.service nbd-monitor@nbd0.service
+    S bash -se <<'SERVER_FILES' || return 1
+set -euo pipefail
+sha256sum /usr/local/libexec/nbd-server /usr/local/libexec/nbd-resource.sh /usr/local/libexec/nbd-observer.sh \
+   /etc/systemd/system/nbd-{initialize.service,control.socket,control@.service,export@.socket,export@.service,scan.service,scan.timer,observer-scan.service}
+systemctl cat nbd-initialize.service nbd-control.socket nbd-control@.service nbd-export@.socket nbd-export@.service nbd-scan.service nbd-scan.timer nbd-observer-scan.service
+SERVER_FILES
+    C bash -se <<'CLIENT_FILES'
+set -euo pipefail
+sha256sum /usr/local/libexec/nbd-monitor /etc/nbd-monitor.conf \
+   /etc/systemd/system/nbd@.service.d/{monitor.conf,timeout.conf} /etc/systemd/system/nbd-monitor@.service
+systemctl cat nbd@nbd0.service nbd-monitor@nbd0.service
+CLIENT_FILES
 }
 preflight() {
     [[ $(S hostname) == nbd-test-r04 ]] || die 'server hostname mismatch'
@@ -158,7 +178,10 @@ TOOLS
     inventory || die 'registry baseline mismatch'
     for p in {10930..10934}; do view "$p" publish=no protection=clear ownership=idle || die "historical port $p changed"; done
     for p in {10935..10937}; do view "$p" publish=yes protection=blocked ownership=idle status=unavailable || die "historical protection $p changed"; done
+    for p in 11052 11053; do view "$p" publish=yes protection=blocked ownership=idle status=unavailable || die "R07 protected sample $p changed"; done
     history_hash > "$OUT/history.sha256"
+    grep -Fxq '5edde154f92014f0984dd1b266ded06cec9070416d71c5d583cc118850eadcf8  /var/lib/nbd-server/resources/11052.state' "$OUT/history.sha256" || die 'R07 11052 protection hash mismatch'
+    grep -Fxq '5ce6255bc16c2a5ca7c9beed6eb6cffd528ce738104a84fbedac66a9cf860000  /var/lib/nbd-server/resources/11053.state' "$OUT/history.sha256" || die 'R07 11053 protection hash mismatch'
     installed_hashes > "$OUT/installed.sha256"
     S cat "$RUNTIME/boot"
     S systemctl show nbd-scan.service nbd-observer-scan.service -p After -p Before -p Wants
@@ -177,35 +200,43 @@ TOOLS
 }
 # Allocate before mutation; never select any existing state/lock/definition/socket.
 allocate() {
-    local p n
-    for ((p=11040;p<=11299;p++)); do
-        ((p!=11120)) || continue
-        if awk -F '\t' -v p="$p" '$1==p{f=1}END{exit !f}' "$OUT/allocations.tsv"; then continue; fi
-        if S bash -se -- "$p" <<'PORT'
+    local p first
+    first=$(awk -F '\t' 'BEGIN{m=11039} $1~/^[0-9]+$/&&$1>m{m=$1} END{print m+1}' "$OUT/allocations.tsv")
+    [[ $first =~ ^[0-9]+$ && $first -ge 11040 && $first -le 11300 ]] || safety 'invalid allocation ledger'
+    local rc=0
+    p=$(S bash -se -- "$first" <<'PORT'
 set -euo pipefail
-p=$1
-for f in "/var/lib/nbd-server/resources/$p.state" "/run/nbd-server/port-$p" "/etc/nbd-observer.d/$p.conf"; do [[ ! -e $f && ! -L $f ]]; done
-! grep -Fxq "[$p]" /etc/nbd-server.conf
-[[ -z $(ss -H -lnt "sport = :$p") ]]
-for unit in "nbd-export@$p.socket" "nbd-export@$p.service"; do
-  a=$(systemctl show -p ActiveState --value "$unit"); [[ $a == inactive || $a == failed ]]
-  j=$(systemctl show -p Job --value "$unit"); [[ -z $j || $j == 0 ]]
+for ((p=$1;p<=11299;p++)); do
+    ((p!=11120)) || continue
+    used=0
+    for f in "/var/lib/nbd-server/resources/$p.state" "/run/nbd-server/port-$p" "/etc/nbd-observer.d/$p.conf"; do
+        if [[ -e $f || -L $f ]]; then used=1; break; fi
+    done
+    ((used==0)) || continue
+    if grep -Fxq "[$p]" /etc/nbd-server.conf; then continue; else [[ $? == 1 ]] || exit 11; fi
+    listening=$(ss -H -lnt "sport = :$p") || exit 11
+    [[ -z $listening ]] || continue
+    for unit in "nbd-export@$p.socket" "nbd-export@$p.service"; do
+        a=$(systemctl show -p ActiveState --value "$unit") || exit 11
+        j=$(systemctl show -p Job --value "$unit") || exit 11
+        if [[ ( $a != inactive && $a != failed ) || ( -n $j && $j != 0 ) ]]; then used=1; break; fi
+    done
+    ((used==0)) || continue
+    printf '%s\n' "$p"; exit 0
 done
+exit 12
 PORT
-        then
-            [[ ! -e $OUT/STOP ]] || safety 'allocation transport'
-            P=$p; NAME=M2$p; IMAGE=$IMG/$CASE-$p.qcow2
-            printf '%s\t%s\t%s\n' "$P" "$CASE" "$IMAGE" >> "$OUT/allocations.tsv"
-            S bash -se -- "$IMAGE" <<'IMAGE'
+    ) || rc=$?
+    [[ ! -e $OUT/STOP ]] || safety 'allocation transport'
+    [[ $rc != 12 ]] || blocked 'no unused experiment port'
+    [[ $rc == 0 && $p =~ ^[0-9]+$ && $p -ge $first && $p -le 11299 && $p != 11120 ]] || uncertain 'allocation search failed'
+    P=$p; NAME=M2$p; IMAGE=$IMG/$CASE-$p.qcow2
+    printf '%s\t%s\t%s\n' "$P" "$CASE" "$IMAGE" >> "$OUT/allocations.tsv"
+    S bash -se -- "$IMAGE" <<'IMAGE'
 set -euo pipefail
 [[ ! -e $1 && ! -L $1 ]]
 qemu-img create -f qcow2 "$1" 128M
 IMAGE
-            return 0
-        fi
-        [[ ! -e $OUT/STOP ]] || safety 'allocation transport'
-    done
-    blocked 'no unused experiment port'
 }
 add() { local mode=$1 observe=${2:-no} r; N add "$P" --image "$IMAGE" --export "$NAME" --mode "$mode"; expect_view "$P" publish=no protection=clear ownership=idle; if [[ $mode == managed ]]; then
     r=$(field "$PERSIST/$P.state" resource_id); [[ $r =~ ^[a-f0-9]{32}$ ]] || uncertain 'resource id'
@@ -291,35 +322,20 @@ wait_deadline() {
     printf 'deadline_cs=%s now_cs=%s remaining_cs=%s\n' "$d" "$now" "$rem"
     if ((rem>0)); then sleep "$(((rem+99)/100+1))"; fi
 }
-evidence() {
-    local p
-    while IFS=$'\t' read -r p c image; do
-        [[ $c == "$CASE" && $p =~ ^[0-9]+$ ]] || continue
-        echo "===== port=$p image=$image ====="
-        S bash -c 'p=$1; for f in /var/lib/nbd-server/resources/$p.state /run/nbd-server/port-$p/publication /run/nbd-server/port-$p/ownership /run/nbd-server/port-$p/current /run/nbd-server/port-$p/*.state /run/nbd-server/port-$p/runs/*.state /run/nbd-observer/$p.*.state; do [[ -f $f ]] || continue; echo "--- $f"; cat "$f"; done' bash "$p"
-        S systemctl show "nbd-export@$p.service" -p ActiveState -p SubState -p Result -p InvocationID -p MainPID -p ControlPID
-        S journalctl -b -u "nbd-export@$p.service" -u "nbd-export@$p.socket" --no-pager -n 40
-    done < "$OUT/allocations.tsv"
-    C lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINTS /dev/nbd0
-    C systemctl show nbd@nbd0.service -p ActiveState -p InvocationID -p Result -p ExecStopPost
-    C bash -c 'for f in /run/nbd-monitor/nbd0/{context,stopped,final}; do [[ ! -f $f ]] || { echo "--- $f"; cat "$f"; }; done'
-    C journalctl -b -u nbd@nbd0.service -u nbd-monitor@nbd0.service --no-pager -n 35
-    S journalctl -b -u nbd-scan.service -u nbd-observer-scan.service --no-pager -n 30
-    S journalctl -b -u 'nbd-control@*.service' --no-pager -n 40
-}
-
 # Keep invocation unconditional: testing a function as an if/|| condition suppresses
 # errexit in nested Bash functions. Return a classified result in parent variables.
 execute_case() {
-    local fn=$1 scope=$2 log=$3 post=0
+    local fn=$1 scope=$2 log=$3 post=0 evidence_rc=0
     set +e
     ( set -euo pipefail
       guard_shared
+      case_clocks || uncertain 'cannot establish evidence time window'
       if [[ $scope == device || $scope == shared ]]; then free_client || blocked 'client_not_free'; fi
       "$fn"
     ) > "$log" 2>&1
     rc=$?
     ( set +e; evidence ) >> "$log" 2>&1
+    evidence_rc=$?
     # Check shared invariants even after the last case and after local failures.
     if [[ ! -e $OUT/STOP ]]; then
         ( set -euo pipefail; guard_shared ) >> "$log" 2>&1
@@ -335,5 +351,6 @@ execute_case() {
         13) result='SAFETY STOP'; reason=unsafe_state; touch "$OUT/STOP" ;;
         *) result=INCONCLUSIVE reason=unexpected_command_failure ;;
     esac
+    if [[ $result == PASS && $evidence_rc != 0 ]]; then result=INCONCLUSIVE; reason=evidence_incomplete; rc=11; fi
     if [[ -e $OUT/STOP ]]; then result='SAFETY STOP'; reason=shared_state_or_transport_uncertain; fi
 }

@@ -338,6 +338,8 @@ case_cold() {
     blocked_ports=$(N list | awk '/protection=blocked/{sub(/^port=/,"",$1);print $1}')
     epoch=$(field "$RUNTIME/boot" epoch); before=$(all_persistent)
     printf 'BEFORE_RESTART epoch=%s\n%s\n' "$epoch" "$before"
+    # Capture volatile journal before restart; if incomplete, do not restart.
+    evidence_before_restart || uncertain 'pre-restart evidence incomplete'
     # Only the fixed dedicated container, after all old evidence is logged.
     timeout 120s incus restart "$SERVER" || rc=$?
     [[ $rc == 0 ]] || safety "container restart rc=$rc"

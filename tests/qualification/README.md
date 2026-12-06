@@ -1,4 +1,4 @@
-# R06 — M2 L1 自动化资格验收工具
+# R06/R08 — M2 L1 自动化资格验收工具
 
 依据 [M2 实施规范](../../docs/M2-IMPLEMENTATION-SPEC.md)。本轮只增加测试资产、CI 与文档；不改产品、时间参数、正式安装方式或 M1 冻结 SHA。R07 主候选 c923c60050e419240ae24e6c3dd7ecede2d3fcac（产品目录及实际安装文件按此校验）。全部 Q 仍 OPEN。
 
@@ -79,4 +79,11 @@ selftest 不访问 L1，检查 Bash 语法、计划/Q/回归选择、无远程�
 
 ## 5. R06 出口
 
-R06 交付首轮测试候选及 CI 检查；L1 实机尚未执行。先审核实际 R07 日志，再集中修订产品和扩充未覆盖用例。R06 代码只在测试目录与 CI，M1 产品不变，不启动生产迁移或解除历史保护。
+R06 交付首轮测试候选及 CI 检查；[R07 实机回执](../../docs/R07-LIVE-VALIDATION-2026-12-06.md) 16 PASS、8 DEFERRED。R08 第一批只修订 F02/F03/F06，不修改 M1 产品，不启动生产迁移或解除历史保护。
+
+## 6. R08 证据与效率修订（F02/F03/F06）
+
+- 逐用例读取完整 allocations.tsv（独立 FD），一次 server 批量采集所有端口，独立 client 批量采集；显式 ABSENT 与逐端口 EVIDENCE_PORT_OK，evidence.tsv 汇总预期/实际采集及远端返回码。证据不完整时原业务 PASS 降为 INCONCLUSIVE，FAIL 或 SAFETY STOP 不被覆盖。零端口用例仍采集双端和 Journal。
+- CASE.server.log、CASE.client.log 保存详细证据，CASE.log 保留业务断言与证据索引；每次 guard 的完整 inventory、历史 hash、unit/卷检查及安装快照另存 CASE.guard.随机文件，终端不再重复打印完整 List。直接业务命令的输出不压缩。双端各自取 epoch 秒作为 Journal 起始时间，不使用固定尾部行数；边界秒可能重叠，不能证明日志持久性。受控重启之前另存 CASE.server-before-restart.log，避免旧 volatile Journal 随重启消失；若预采集失败则不重启。
+- inventory 合并远程解析与 List，unit/卷/IP 合并，安装文件与 systemctl cat 按端批量；端口搜索按本轮 ledger 单调推进并在一次远程调用内检查实际候选，不逐端口往返；分配先写 ledger 再建镜像。保留每用例前后 guard、原业务断言和产品时间；不使用并发执行独立实机用例提高速度。新增固定保护校验 11052/11053（R07 持久 SHA256），不得变更历史样本。
+- 本轮不自动删除或迁移历史证据，不宣称补回 R07 缺失的 10 个逐端口快照。实际远程耗时改善需在后续代表性实机验证，不以 CI 模拟计为 E2。现有 16 个 R07 PASS 不要求全量重跑，R09 结合扩展用例选择代表性回归。

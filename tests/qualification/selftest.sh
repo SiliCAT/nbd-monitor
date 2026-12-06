@@ -7,7 +7,7 @@ mkdir "$tmp/bin"
 # If plan execution accidentally reaches any remote tool, leave an unmistakable sentinel.
 for x in ssh incus; do printf '#!/bin/bash\ntouch "%s/REMOTE_CALLED"\nexit 99\n' "$tmp" > "$tmp/bin/$x"; chmod 700 "$tmp/bin/$x"; done
 export PATH="$tmp/bin:$PATH"
-for f in "$here/run.sh" "$here/cases.sh" "$here/lib/common.sh" "$here/fault-smoke.sh"; do bash -n "$f"; done
+for f in "$here/run.sh" "$here/cases.sh" "$here/lib/common.sh" "$here/lib/evidence.sh" "$here/fault-smoke.sh"; do bash -n "$f"; done
 bash "$here/run.sh" --all > "$tmp/all"
 grep -q '^Q01-STATIC ' "$tmp/all"
 grep -q '^Q06-COLD ' "$tmp/all"
@@ -47,9 +47,11 @@ rm -- "$tmp/bin/git"
 echo 'PASS actual execute entry, empty selection and dirty-checkout stop (offline)'
 
 source "$here/lib/common.sh"
+source "$here/lib/evidence.sh"
 OUT=$tmp; export OUT
 guard_shared() { [[ ! -e $OUT/bad_shared ]] || safety 'mock shared failure'; }
 free_client() { [[ ! -e $OUT/busy ]]; }
+case_clocks() { :; }
 evidence() { echo evidence >> "$OUT/evidence-count"; }
 mock_fail() { fail 'synthetic local failure'; }
 mock_ok() { touch "$OUT/later"; }
@@ -62,5 +64,47 @@ touch "$OUT/busy"
 execute_case mock_ok device "$tmp/four"; [[ $result == BLOCKED && ! -e $OUT/STOP ]]
 execute_case mock_shared server "$tmp/five"; [[ $result == 'SAFETY STOP' && -e $OUT/STOP ]]
 [[ $(wc -l < "$OUT/evidence-count") == 5 ]]
+rm -f "$OUT/STOP" "$OUT/bad_shared" "$OUT/busy"
+evidence() { return 1; }
+execute_case mock_ok server "$tmp/six"; [[ $result == INCONCLUSIVE && $reason == evidence_incomplete && $rc == 11 ]]
+execute_case mock_fail server "$tmp/seven"; [[ $result == FAIL ]]
 [[ ! -e $tmp/REMOTE_CALLED ]]
 echo 'PASS local FAIL continuation, errexit, device dependency, post-case shared safety stop, evidence collection'
+
+# Re-source evidence implementation to exercise the real collector. Remote stubs consume
+# all stdin (the original F02 failure) and assert exactly one server/client batch.
+source "$here/lib/evidence.sh"
+CASE=MOCK-MULTI
+printf 'port\tcase_id\timage\n11040\tMOCK-MULTI\t/a\n11041\tOTHER\t/b\n11042\tMOCK-MULTI\t/c\n11043\tMOCK-MULTI\t/d\n' > "$OUT/allocations.tsv"
+printf '123\n' > "$OUT/$CASE.server.since"
+printf '456\n' > "$OUT/$CASE.client.since"
+printf 'case_id\texpected_ports\tcaptured_ports\tserver_rc\tclient_rc\tstatus\n' > "$OUT/evidence.tsv"
+S() {
+    local script; script=$(cat)
+    bash -n <<< "$script" || return 1
+    [[ $1 == bash && $2 == -se && $3 == -- && $4 == 123 ]] || return 1
+    shift 4
+    [[ "$*" == '11040 /a 11042 /c 11043 /d' ]] || return 1
+    echo server >> "$OUT/calls"
+    echo EVIDENCE_PORT_OK 11040
+    [[ ! -e $OUT/omit ]] || { echo EVIDENCE_SERVER_JOURNAL_OK; return 0; }
+    echo EVIDENCE_PORT_OK 11042
+    echo EVIDENCE_PORT_OK 11043
+    echo EVIDENCE_SERVER_JOURNAL_OK
+}
+C() {
+    local script; script=$(cat); bash -n <<< "$script" || return 1
+    [[ "$*" == 'bash -se -- 456' ]] || return 1
+    echo client >> "$OUT/calls"
+    echo EVIDENCE_CLIENT_JOURNAL_OK
+}
+evidence
+grep -Fxq $'MOCK-MULTI\t3\t3\t0\t0\tCOMPLETE' "$OUT/evidence.tsv"
+[[ $(wc -l < "$OUT/calls") == 2 ]]
+evidence_before_restart
+[[ -s $OUT/$CASE.server-before-restart.log ]]
+touch "$OUT/omit"
+if evidence; then echo 'missing port accepted'; exit 1; fi
+grep -Fxq $'MOCK-MULTI\t3\t1\t0\t0\tINCOMPLETE' "$OUT/evidence.tsv"
+[[ ! -e $tmp/REMOTE_CALLED ]]
+echo 'PASS R08 multi-port evidence, stdin-draining transport, bounded journal windows, pre-restart snapshot and incomplete receipt rejection'
