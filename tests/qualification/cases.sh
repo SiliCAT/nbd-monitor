@@ -14,6 +14,10 @@ Q03-FAULT|Q03,Q07,Q10|device|case_fault|real QEMU abnormal exit and safe Unlock 
 Q05-CLOSING|Q05,Q07,Q09|device|case_closing|actual raw native facts and real 120s close timeout
 Q10-READONLY|Q09,Q10|server|case_readonly|Status show check do not advance an active reservation
 Q09-SCALE|Q01,Q04,Q09|server|case_scale|eight distinct registered and published resources initial scale sample
+Q09-HISTORY-RETIRE|Q05,Q09|device|case_history_retire|real normal history expiry and business triggered retirement
+Q09-REPEAT|Q05,Q08,Q09,Q12|device|case_repeat|six consecutive actual Core cycles one resource
+Q04-UNRELATED-R|Q03,Q04,Q09|device|case_unrelated_r|other resource lock held during actual normal exit
+Q10-CONTROL-RETRY|Q05,Q10|shared|case_control_retry|controlled listener outage during actual admit and finalize
 Q06-INIT-RESTART|Q06,Q09|shared|case_init_restart|same Epoch ordinary Initialize restart
 Q09-EVENT-EXPIRY|Q03,Q09,Q10|shared|case_event_expiry|paused Scan stale reservation and rejected actual Export
 Q06-COLD|Q02,Q06|shared|case_cold|controlled container restart persistent identities
@@ -354,4 +358,215 @@ case_cold() {
         [[ $(S systemctl show -p ActiveState --value "nbd-export@$p.socket") == inactive ]] || safety 'historical blocked listener opened'
     done
     start_core; data_io; stop_core; normal; unpublish
+}
+
+# Keep completed round facts before a subsequent round can retire them.
+round_snapshot() {
+    local tag=$1
+    [[ $tag =~ ^[a-zA-Z0-9-]+$ ]] || return 1
+    S bash -se -- "$P" "$SESSION" "$RUN" <<'ROUND' > "$OUT/$CASE.$tag.round"
+set -euo pipefail
+p=$1; d=/run/nbd-server/port-$p
+printf 'Session=%s Run=%s\n' "$2" "$3"
+for f in "/var/lib/nbd-server/resources/$p.state" "$d/ownership" "$d/publication" "$d/current" "$d/$2.state" "$d/runs/$3.state"; do
+    [[ -f $f && ! -L $f ]]
+    printf '%s\n' "--- $f"; cat "$f"
+done
+ROUND
+    C cat /run/nbd-monitor/nbd0/final >> "$OUT/$CASE.$tag.round"
+    printf 'ROUND_EVIDENCE %s session=%s run=%s native=%s\n' "$tag" "$SESSION" "$RUN" "$NATIVE"
+}
+case_history_retire() {
+    new_resource managed no; publish; start_core; data_io; stop_core; normal
+    local old=$SESSION oldrun=$RUN new ended u now rem i before r
+    round_snapshot old
+    ended=$(line "$P" "$old" 17)
+    u=$(S awk '{print $1}' /proc/uptime)
+    [[ $ended =~ ^[1-9][0-9]*$ ]] || uncertain 'history ended missing'
+    now=$((10#${u%.*}*100+10#${u#*.})); rem=$((ended+15000-now))
+    ((rem<=15000)) || uncertain 'unexpected replay window'
+    if ((rem>0)); then sleep "$(((rem+99)/100+1))"; fi
+    S test -f "$RUNTIME/port-$P/$old.state" || fail 'current terminal removed'
+    S test -f "$RUNTIME/port-$P/runs/$oldrun.state" || fail 'current terminal native reference removed'
+    before=$(hash_core "$P")
+    reply "1 complete $old $oldrun -" confirm "$P" "$old" "$oldrun"
+    [[ $before == "$(hash_core "$P")" ]] || fail 'current terminal replay mutated state'
+    # Successful admission is the cleanup trigger; response may precede cleanup.
+    new=$(sid)
+    reply "1 admitted $new - -" admit "$P" "$new" "$NAME" m2-history
+    # Keep the polling on the server to avoid consuming the real reservation window.
+    S bash -se -- "$P" "$old" "$oldrun" <<'RETIRED' || fail 'eligible historical pair not retired'
+set -euo pipefail
+d=/run/nbd-server/port-$1
+for ((i=0;i<10;i++)); do
+    if [[ ! -e $d/$2.state && ! -L $d/$2.state && ! -e $d/runs/$3.state && ! -L $d/runs/$3.state ]]; then exit 0; fi
+    sleep 1
+done
+exit 1
+RETIRED
+    expect_view "$P" protection=held ownership=reserved "session=$new"
+    before=$(hash_core "$P")
+    r=$(ctl confirm "$P" "$old" "$oldrun") || uncertain 'retired Confirm response'
+    [[ $r == "1 rejected $old "*" invalid_session" ]] || fail 'retired Confirm not rejected'
+    [[ $before == "$(hash_core "$P")" ]] || safety 'retired Confirm changed current'
+    reservation_close "$new"; unpublish
+}
+case_repeat() {
+    new_resource managed no; publish
+    local i start=$SECONDS rid sid_set= run_set= inv_set=
+    rid=$(field "$PERSIST/$P.state" resource_id)
+    for ((i=1;i<=6;i++)); do
+        start_core
+        [[ " $sid_set " != *" $SESSION "* && " $run_set " != *" $RUN "* && " $inv_set " != *" $NATIVE "* ]] || safety 'reused native or managed identity'
+        sid_set+=" $SESSION"; run_set+=" $RUN"; inv_set+=" $NATIVE"
+        [[ $(field "$PERSIST/$P.state" resource_id) == "$rid" ]] || safety 'resource identity changed'
+        data_io; stop_core; normal; round_snapshot "cycle-$i"
+        printf 'CYCLE %s/6 elapsed=%ss\n' "$i" "$((SECONDS-start))"
+    done
+    S bash -se -- "$P" <<'COUNTS'
+set -euo pipefail
+d=/run/nbd-server/port-$1
+shopt -s nullglob
+s=("$d"/*.state); r=("$d"/runs/*.state)
+printf 'remaining_sessions=%s remaining_runs=%s\n' "${#s[@]}" "${#r[@]}"
+du -sh "$d" /run/nbd-observer /var/lib/nbd-server/resources
+COUNTS
+    unpublish
+}
+case_unrelated_r() {
+    new_resource managed no; publish
+    local a=$P token lock job i before
+    before=$(hash_core "$a")
+    new_resource managed no; publish; start_core; data_io
+    lock="$RUNTIME/port-$a/lock"
+    token=$(S mktemp -d /tmp/M2-rlock.XXXXXXXX)
+    S bash -se -- "$lock" "$token" <<'HOLD' &
+set -euo pipefail
+exec 8<"$1"; flock -x -w 10 8
+: > "$2/ready"
+for ((i=0;i<210;i++)); do [[ ! -e $2/release ]] || exit 0; sleep 1; done
+exit 1
+HOLD
+    job=$!
+    trap 'S touch "$token/release" || touch "$OUT/STOP"; wait "$job" || :' EXIT
+    for ((i=0;i<15;i++)); do if S test -f "$token/ready"; then break; fi; sleep 1; done
+    ((i<15)) || uncertain 'R lock handshake'
+    lock_busy "$lock"
+    stop_core; normal
+    lock_busy "$lock"
+    S touch "$token/release"; wait "$job" || uncertain 'R holder ended unexpectedly'
+    trap - EXIT
+    [[ $before == "$(hash_core "$a")" ]] || safety 'unrelated R resource authority changed'
+    unpublish
+    P=$a; unpublish
+}
+# Shared listener failure, NOT packet loss or a lost-response experiment.
+control_off() {
+    S bash -se <<'OFF'
+set -euo pipefail
+systemctl stop nbd-control.socket
+[[ $(systemctl show -p ActiveState --value nbd-control.socket) == inactive ]]
+[[ -z $(ss -H -lnt 'sport = :11120') ]]
+OFF
+}
+control_on() {
+    S bash -se <<'ON'
+set -euo pipefail
+systemctl start nbd-control.socket
+systemctl is-active --quiet nbd-control.socket
+[[ -n $(ss -H -lnt 'sport = :11120') ]]
+ON
+}
+case_control_retry() {
+    quiet_shared
+    new_resource managed no; publish; bind_client
+    local pending old_native retry_session retry_native
+    old_native=$(C systemctl show -p InvocationID --value nbd@nbd0.service)
+    # Restore only infrastructure on exit; never force detach or clear protection.
+    trap 'control_on || touch "$OUT/STOP"' EXIT
+    control_off
+    pending=$(C bash -se -- "$old_native" "$DATA" "$P" <<'ADMIT'
+set -euo pipefail
+old=$1; host=$2; port=$3
+systemctl start --no-block nbd@nbd0.service
+for ((i=0;i<12;i++)); do
+    if [[ -f /run/nbd-monitor/nbd0/context ]]; then
+        mapfile -t a < /run/nbd-monitor/nbd0/context
+        if [[ ${#a[@]} == 6 && ${a[1]} != "$old" && ${a[1]} =~ ^[a-f0-9]{32}$ && ${a[2]} =~ ^[a-f0-9]{32}$ && ${a[3]} == "$host" && ${a[4]} == "$port" && ${a[5]} == pending ]]; then
+            j=$(journalctl --no-pager -o cat "_SYSTEMD_INVOCATION_ID=${a[1]}")
+            if [[ $j == *"session=${a[2]} event=admit_retry_begin "* ]]; then
+                [[ $(cat /sys/class/block/nbd0/size) == 0 && ! -e /sys/class/block/nbd0/pid ]]
+                printf '%s %s\n' "${a[1]}" "${a[2]}"; exit 0
+            fi
+        fi
+    fi
+    sleep 1
+done
+exit 11
+ADMIT
+    ) || { control_on || safety 'control restore failed'; uncertain 'admit retry not observed inside window'; }
+    read -r retry_native retry_session <<< "$pending"
+    [[ $retry_native =~ ^[a-f0-9]{32}$ && $retry_session =~ ^[a-f0-9]{32}$ ]] || uncertain 'retry identity invalid'
+    echo "ADMIT_RETRY_NATIVE=$retry_native SESSION=$retry_session"
+    control_on
+    # Wait for the same original start; never invoke a second start.
+    C bash -se -- "$retry_native" <<'ACTIVE'
+set -euo pipefail
+for ((i=0;i<20;i++)); do
+    [[ $(systemctl show -p InvocationID --value nbd@nbd0.service) == "$1" ]] || exit 11
+    a=$(systemctl show -p ActiveState --value nbd@nbd0.service)
+    [[ $a != failed && $a != inactive ]] || exit 11
+    [[ $a != active ]] || exit 0
+    sleep 1
+done
+exit 11
+ACTIVE
+    verify_core_started
+    [[ $SESSION == "$retry_session" && $NATIVE == "$retry_native" ]] || safety 'admit retry replaced identity'
+    C bash -se -- "$NATIVE" "$SESSION" <<'LOG'
+set -euo pipefail
+j=$(journalctl --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$1")
+printf '%s\n' "$j"
+[[ $j == *"session=$2 event=admit_retry_recovered "* ]]
+LOG
+    data_io
+    local listing
+    listing=$(N list) || safety 'list failure'
+    [[ $(awk '/protection=held/{n++}END{print n+0}' <<< "$listing") == 1 ]] || safety 'unexpected other Held'
+    expect_view "$P" protection=held ownership=occupied "session=$SESSION" "run=$RUN"
+    control_off
+    C bash -se -- "$NATIVE" "$SESSION" <<'FINALIZE'
+set -euo pipefail
+[[ $(systemctl show -p InvocationID --value nbd@nbd0.service) == "$1" ]]
+[[ -z $(lsblk -nr -o MOUNTPOINTS /dev/nbd0 | tr -d '[:space:]') && -z $(ls -A /sys/class/block/nbd0/holders) ]]
+systemctl stop --no-block nbd@nbd0.service
+for ((i=0;i<20;i++)); do
+    j=$(journalctl --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$1")
+    if [[ $j == *"session=$2 event=close_retry_begin "* ]]; then
+        [[ $(cat /sys/class/block/nbd0/size) == 0 && ! -e /sys/class/block/nbd0/pid ]]
+        printf '%s\n' "$j"; exit 0
+    fi
+    sleep 1
+done
+exit 11
+FINALIZE
+    control_on
+    C bash -se -- "$NATIVE" "$SESSION" <<'FINAL'
+set -euo pipefail
+for ((i=0;i<90;i++)); do
+    a=$(systemctl show -p ActiveState --value nbd@nbd0.service)
+    if [[ $a == inactive || $a == failed ]]; then
+        j=$(journalctl --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$1")
+        printf '%s\n' "$j"
+        [[ $j == *"session=$2 event=close_retry_recovered "* ]]
+        [[ $a == inactive ]]; exit $?
+    fi
+    sleep 1
+done
+exit 11
+FINAL
+    free_client || fail 'client did not release after retry'
+    normal; round_snapshot retry
+    trap - EXIT
+    unpublish
 }

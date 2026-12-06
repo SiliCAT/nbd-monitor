@@ -270,6 +270,9 @@ TAB
 start_core() {
     bind_client
     C systemctl start nbd@nbd0.service
+    verify_core_started
+}
+verify_core_started() {
     expect_view "$P" protection=held ownership=occupied phase=active
     SESSION=$(S cat "$RUNTIME/port-$P/current")
     RUN=$(line "$P" "$SESSION" 3)

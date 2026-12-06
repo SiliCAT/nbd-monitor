@@ -108,3 +108,13 @@ if evidence; then echo 'missing port accepted'; exit 1; fi
 grep -Fxq $'MOCK-MULTI\t3\t1\t0\t0\tINCOMPLETE' "$OUT/evidence.tsv"
 [[ ! -e $tmp/REMOTE_CALLED ]]
 echo 'PASS R08 multi-port evidence, stdin-draining transport, bounded journal windows, pre-restart snapshot and incomplete receipt rejection'
+
+bash "$here/run.sh" --case Q09-HISTORY-RETIRE,Q10-CONTROL-RETRY > "$tmp/exact"
+grep -q '^Q09-HISTORY-RETIRE ' "$tmp/exact"
+grep -q '^Q10-CONTROL-RETRY ' "$tmp/exact"
+grep -q '^Selected=2 ' "$tmp/exact"
+bash "$here/run.sh" --regression "$tmp/previous.tsv" --case Q09-REPEAT > "$tmp/union"
+grep -q '^Selected=3 ' "$tmp/union"
+if bash "$here/run.sh" --case Q99-MISSING; then exit 1; fi
+[[ ! -e $tmp/REMOTE_CALLED ]]
+echo 'PASS exact case selection, regression union and unknown ID rejection'

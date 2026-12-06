@@ -9,6 +9,8 @@ srv=$repo/server/usr/local/libexec/nbd-server
 root=$(mktemp -d /tmp/nbd-m2-fixture.XXXXXXXX)
 trap 'echo "fixture evidence: $root (temporary CI runner)"' EXIT
 export REAL_SYNC=$(command -v sync)
+export REAL_MV=$(command -v mv)
+export REAL_RM=$(command -v rm)
 sid=11111111111111111111111111111111
 sid2=22222222222222222222222222222222
 run=33333333333333333333333333333333
@@ -41,7 +43,28 @@ case $FAULT_KIND in
 esac
 exec "$REAL_SYNC" "$@"
 SYNC
-    chmod 700 "$tmp/systemctl" "$tmp/bin/sync"
+    cat > "$tmp/bin/mv" <<'MV'
+#!/bin/bash
+set -euo pipefail
+target=${!#}
+if [[ ${FAULT_KIND:-} == mv_target && $target == "$FAULT_PARENT" ]]; then
+    echo 'INJECT mv target' >&2; exit 1
+fi
+if [[ ${FAULT_KIND:-} == mv_done && $target == "$FAULT_PARENT" ]]; then
+    args=("$@"); src=${args[${#args[@]}-2]}
+    if [[ $(tail -n 1 "$src") == done ]]; then echo 'INJECT mv handoff done' >&2; exit 1; fi
+fi
+exec "$REAL_MV" "$@"
+MV
+    cat > "$tmp/bin/rm" <<'RM'
+#!/bin/bash
+set -euo pipefail
+if [[ ${FAULT_KIND:-} == rm_target && ${!#} == "$FAULT_PARENT" ]]; then
+    echo 'INJECT rm target' >&2; exit 1
+fi
+exec "$REAL_RM" "$@"
+RM
+    chmod 700 "$tmp/systemctl" "$tmp/bin/"*
     INVOCATION_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "$srv" initialize
     p=$NBD_SERVER_PERSISTENT/10921.state; d=$NBD_SERVER_RUNTIME/port-10921
 }
@@ -52,7 +75,7 @@ fault() {
     env PATH="$tmp/bin:$PATH" FAULT_KIND="$kind" FAULT_PARENT="$target" "$@" > "$tmp/inject.out" 2> "$tmp/inject.err" || rc=$?
     cat "$tmp/inject.out" "$tmp/inject.err"
     [[ $rc != 0 ]]
-    grep -q 'INJECT sync' "$tmp/inject.err"
+    grep -q 'INJECT ' "$tmp/inject.err"
 }
 fault_ctl() {
     local kind=$1 target=$2; shift 2
@@ -174,8 +197,79 @@ case_normal_clear_dir() {
     grep -qx receipt_run="$run" "$p"
     [[ $(sed -n '23p' "$d/$sid.state") == done ]]
 }
+case_unpublish_dir() {
+    add; "$srv" publish 10921
+    fault dir "$NBD_SERVER_PERSISTENT" "$srv" unpublish 10921
+    grep -qx publish=no "$p"
+    grep -qx gate=closed "$d/publication"
+    unavailable; admit_denied
+    reject "$srv" modify 10921 --export NEW
+    reject "$srv" remove 10921
+    "$srv" unpublish 10921
+    [[ ! -e $d/publication ]]
+    "$srv" modify 10921 --export NEW
+}
+case_hold_owner_mv() {
+    add; "$srv" publish 10921
+    fault_ctl mv_target "$d/ownership" admit 10921 "$sid" MAN client
+    grep -qx protection=held "$p"
+    grep -qx kind=idle "$d/ownership"
+    [[ ! -e $d/current ]]
+    unavailable; admit_denied; reject "$srv" unpublish 10921
+}
+case_hold_session_mv() {
+    add; "$srv" publish 10921
+    fault_ctl mv_target "$d/$sid.state" admit 10921 "$sid" MAN client
+    grep -qx protection=held "$p"
+    grep -qx kind=reserved "$d/ownership"
+    [[ ! -e $d/$sid.state && ! -e $d/current ]]
+    unavailable; admit_denied; reject "$srv" unpublish 10921
+}
+case_hold_current_mv() {
+    add; "$srv" publish 10921
+    fault_ctl mv_target "$d/current" admit 10921 "$sid" MAN client
+    grep -qx protection=held "$p"
+    grep -qx kind=reserved "$d/ownership"
+    [[ -f $d/$sid.state && ! -e $d/current ]]
+    unavailable; admit_denied; reject "$srv" unpublish 10921
+}
+case_normal_done_mv() {
+    ready_fixture
+    fault_ctl mv_done "$d/$sid.state" confirm 10921 "$sid" "$run"
+    grep -qx protection=clear "$p"
+    grep -qx receipt_run="$run" "$p"
+    [[ $(sed -n '15p' "$d/$sid.state") == normal && $(sed -n '23p' "$d/$sid.state") == pending ]]
+    unavailable; admit_denied; reject "$srv" unpublish 10921
+    [[ $(ctl confirm 10921 "$sid" "$run") == "1 complete $sid $run -" ]]
+    [[ $(sed -n '23p' "$d/$sid.state") == done ]]
+}
+# Synthetic old history: age isolated records only, never product clocks.
+age_old() {
+    local u now
+    read -r u _ < /proc/uptime; now=$((10#${u%.*}*100+10#${u#*.}))
+    # A fresh CI kernel may have insufficient uptime; do not fabricate negative time.
+    if ((now<=15001)); then sleep "$(((15002-now+99)/100))"; fi
+    read -r u _ < /proc/uptime; now=$((10#${u%.*}*100+10#${u#*.}))
+    sed -i "17s/.*/$((now-15000))/" "$d/$sid.state"
+    sed -i "s/^ended=.*/ended=$((now-15000))/" "$d/runs/$run.state"
+}
+case_history_rm_run() {
+    ready_fixture
+    [[ $(ctl confirm 10921 "$sid" "$run") == "1 complete $sid $run -" ]]
+    age_old
+    local r
+    r=$(env PATH="$tmp/bin:$PATH" FAULT_KIND=rm_target FAULT_PARENT="$d/runs/$run.state" bash -c 'printf "1 admit 10921 %s MAN client2\n" "$2" | "$1" request' bash "$srv" "$sid2" 2>"$tmp/cleanup.err")
+    cat "$tmp/cleanup.err"
+    [[ $r == "1 admitted $sid2 - -" ]]
+    grep -q 'INJECT rm target' "$tmp/cleanup.err"
+    grep -q 'history_cleanup_deferred' "$tmp/cleanup.err"
+    [[ ! -e $d/$sid.state && -f $d/runs/$run.state ]]
+    grep -qx protection=held "$p"; grep -qx protect_session="$sid2" "$p"
+    [[ $(cat "$d/current") == "$sid2" ]]
+}
+
 bad=0
-for c in add_file add_dir remove_dir publish_dir hold_file hold_dir block_file reservation_clear_dir normal_clear_file normal_clear_dir; do
+for c in add_file add_dir remove_dir publish_dir hold_file hold_dir block_file reservation_clear_dir normal_clear_file normal_clear_dir unpublish_dir hold_owner_mv hold_session_mv hold_current_mv normal_done_mv history_rm_run; do
     set +e
     (set -euo pipefail; setup "$c"; "case_$c") > "$root/$c.log" 2>&1
     rc=$?

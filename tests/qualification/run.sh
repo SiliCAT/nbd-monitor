@@ -9,14 +9,15 @@ source "$HERE/lib/common.sh"
 source "$HERE/lib/evidence.sh"
 source "$HERE/cases.sh"
 usage() {
-    echo 'run.sh --list | --all | --group Q01,Q05 | --regression RESULTS.tsv [--group Q...] [--execute] [--shared]'
+    echo 'run.sh --list | --all | --group Q01,Q05 | --regression RESULTS.tsv [--group Q...] [--case ID,ID] [--execute] [--shared]'
     echo 'Default is plan only. --execute uses fixed Sandbox00 / ct:nbd-test-r04. --shared adds approved restart/scan windows.'
 }
-selection= all=0 execute=0 shared=0 regression=
+selection= exact= all=0 execute=0 shared=0 regression=
 while (($#)); do
     case $1 in
         --list|--all) all=1; shift ;;
         --group) [[ $# -ge 2 && $2 =~ ^Q(0[1-9]|1[012])(,Q(0[1-9]|1[012]))*$ ]] || { usage; exit 2; }; selection=$2; shift 2 ;;
+        --case) [[ $# -ge 2 && $2 =~ ^[A-Z0-9-]+(,[A-Z0-9-]+)*$ ]] || { usage; exit 2; }; exact=$2; shift 2 ;;
         --regression) [[ $# -ge 2 && -f $2 ]] || { usage; exit 2; }; regression=$2; shift 2 ;;
         --execute) execute=1; shift ;;
         --shared) shared=1; shift ;;
@@ -24,7 +25,7 @@ while (($#)); do
         *) usage; exit 2 ;;
     esac
 done
-[[ $all == 1 || -n $selection || -n $regression ]] || { usage; exit 2; }
+[[ $all == 1 || -n $selection || -n $regression || -n $exact ]] || { usage; exit 2; }
 declare -A selected_old=() seen=()
 if [[ -n $regression ]]; then
     while IFS=$'\t' read -r id qs scope result rc secs reason; do
@@ -35,12 +36,12 @@ if [[ -n $regression ]]; then
 fi
 selected() {
     local id=$1 groups=$2 q
-    if [[ -n $regression && ! ${selected_old[$id]+yes} && -z $selection ]]; then return 1; fi
+    [[ $all != 1 ]] || return 0
+    [[ ",$exact," != *",$id,"* ]] || return 0
     if [[ -n $selection ]]; then
         for q in ${groups//,/ }; do [[ ",$selection," != *",$q,"* ]] || return 0; done
-        [[ -n $regression && ${selected_old[$id]+yes} ]] || return 1
     fi
-    return 0
+    [[ -n $regression && ${selected_old[$id]+yes} ]]
 }
 plan=()
 while IFS='|' read -r id groups scope fn title; do
@@ -52,6 +53,7 @@ while IFS='|' read -r id groups scope fn title; do
     fi
 done <<< "$CASES"
 for id in "${!selected_old[@]}"; do [[ ${seen[$id]+yes} ]] || { echo "Unknown previous case $id"; exit 2; }; done
+for id in ${exact//,/ }; do [[ ${seen[$id]+yes} ]] || { echo "Unknown case $id"; exit 2; }; done
 printf 'Selected=%s execute=%s shared=%s\n' "${#plan[@]}" "$execute" "$shared"
 ((execute)) || exit 0
 (( ${#plan[@]} > 0 )) || { echo "No executable selection" >&2; exit 2; }
