@@ -6,6 +6,8 @@
 
 阶段正式成果：[M1 工作原型冻结声明](docs/M1-WORKING-PROTOTYPE.md) · [M2 生产准入台账](docs/M2-QUALIFICATION-BACKLOG.md)。冻结代码 SHA 为 `c923c60050e419240ae24e6c3dd7ecede2d3fcac`；文档归档提交不替代实测底本。原 v0.0.9 说明保留作历史基线，不适用于本分支的持久状态、发布、解锁及 Observer 部署。
 
+使用手册（M1 实验版）：[服务端管理员手册](docs/SERVER-ADMIN-MANUAL.md) · [客户端用户手册](docs/CLIENT-USER-MANUAL.md)。
+
 ---
 
 ## v0.0.9 历史基线（以下为原说明）
