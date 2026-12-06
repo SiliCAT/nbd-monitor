@@ -26,6 +26,26 @@ if bash "$here/run.sh" --group Q99; then exit 1; fi
 [[ ! -e $tmp/REMOTE_CALLED ]]
 echo 'PASS plan/group/regression selection, invalid argument, no lab access'
 
+# Exercise the actual --execute entry, not only plan mode.
+# A fake dirty checkout must stop before any lock, remote command or mutation.
+printf '#!/bin/bash\nprintf " M VERSION\\n"\n' > "$tmp/bin/git"
+chmod 700 "$tmp/bin/git"
+rc=0
+bash "$here/run.sh" --all --execute --shared > "$tmp/execute" 2>&1 || rc=$?
+[[ $rc == 2 ]]
+grep -q '^STOP: tracked checkout dirty or version mismatch$' "$tmp/execute"
+! grep -q 'command not found' "$tmp/execute"
+[[ ! -e $tmp/REMOTE_CALLED ]]
+# Empty regression selection is explicitly rejected before git/remote access.
+head -n 2 "$tmp/previous.tsv" > "$tmp/passed.tsv"
+rc=0
+bash "$here/run.sh" --regression "$tmp/passed.tsv" --execute > "$tmp/empty" 2>&1 || rc=$?
+[[ $rc == 2 ]]
+grep -q '^No executable selection$' "$tmp/empty"
+[[ ! -e $tmp/REMOTE_CALLED ]]
+rm -- "$tmp/bin/git"
+echo 'PASS actual execute entry, empty selection and dirty-checkout stop (offline)'
+
 source "$here/lib/common.sh"
 OUT=$tmp; export OUT
 guard_shared() { [[ ! -e $OUT/bad_shared ]] || safety 'mock shared failure'; }

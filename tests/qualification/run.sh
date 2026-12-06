@@ -53,7 +53,7 @@ done <<< "$CASES"
 for id in "${!selected_old[@]}"; do [[ ${seen[$id]+yes} ]] || { echo "Unknown previous case $id"; exit 2; }; done
 printf 'Selected=%s execute=%s shared=%s\n' "${#plan[@]}" "$execute" "$shared"
 ((execute)) || exit 0
-( (${#plan[@]} > 0) ) || exit 2
+(( ${#plan[@]} > 0 )) || { echo "No executable selection" >&2; exit 2; }
 cd "$REPO"
 [[ -z $(git status --porcelain --untracked-files=no) && $(cat VERSION) == 0.1.0 ]] || die 'tracked checkout dirty or version mismatch'
 git cat-file -e "$PRODUCT^{commit}"
