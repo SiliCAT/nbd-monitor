@@ -158,6 +158,11 @@ KILL
     C systemctl stop nbd-monitor@nbd0.service
     unpublish
 }
+lock_busy() {
+    local rc=0
+    S flock -xn -E 75 "$1" true || rc=$?
+    [[ $rc == 75 ]] || fail "H lock conflict expected, rc=$rc"
+}
 case_h_lock() {
     new_resource managed yes; publish; start_core
     C systemctl start nbd-monitor@nbd0.service
@@ -185,13 +190,13 @@ HOLD
     trap 'S touch "$token/release" || touch "$OUT/STOP"; wait "$job" || : ' EXIT
     for ((i=0;i<15;i++)); do if S test -f "$token/ready"; then break; fi; sleep 1; done
     ((i<15)) || uncertain 'H lock handshake'
-    expect_reject S flock -xn "$path" true
+    lock_busy "$path"
     before=$(hash_core "$a")
     new_resource managed no; publish; id=$(sid)
     reply "1 admitted $id - -" admit "$P" "$id" "$NAME" m2
     wait_deadline "$P" "$id"
     wait_view "$P" protection=clear ownership=idle phase=released || fail 'expiry under H lock'
-    expect_reject S flock -xn "$path" true
+    lock_busy "$path"
     [[ $before == "$(hash_core "$a")" ]] || safety 'H contention changed active core'
     unpublish
     S touch "$token/release"; wait "$job" || uncertain 'H holder ended unexpectedly'
@@ -329,7 +334,8 @@ case_event_expiry() {
 case_cold() {
     quiet_shared
     new_resource managed; publish
-    local before epoch i rc=0
+    local before epoch i rc=0 blocked_ports p
+    blocked_ports=$(N list | awk '/protection=blocked/{sub(/^port=/,"",$1);print $1}')
     epoch=$(field "$RUNTIME/boot" epoch); before=$(all_persistent)
     printf 'BEFORE_RESTART epoch=%s\n%s\n' "$epoch" "$before"
     # Only the fixed dedicated container, after all old evidence is logged.
@@ -341,7 +347,7 @@ case_cold() {
     guard_shared
     verify_code || safety 'code changed on restart'
     expect_view "$P" publish=yes protection=clear ownership=idle status=available
-    for p in {10935..10937}; do
+    for p in $blocked_ports; do
         expect_view "$p" protection=blocked status=unavailable
         [[ $(S systemctl show -p ActiveState --value "nbd-export@$p.socket") == inactive ]] || safety 'historical blocked listener opened'
     done

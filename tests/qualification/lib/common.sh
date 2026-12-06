@@ -79,7 +79,7 @@ verify_code() {
 # Verify historical definitions and immutable protection on every case; reject any foreign or unknown registry.
 # New M2 resources must refer to explicit test directories; do not authorize orphan conflicts.
 inventory() {
-    S bash -se -- "$HIST" <<'INV'
+    S bash -se -- "$HIST" <<'INV' || return 1
 set -euo pipefail
 h=$1
 awk -v h="$h" '
@@ -105,8 +105,18 @@ guard_shared() {
     S systemctl is-active --quiet nbd-initialize.service || safety 'initialize inactive'
     S systemctl is-active --quiet nbd-scan.timer || safety 'scan timer inactive'
     S systemctl is-active --quiet nbd-control.socket || safety 'control socket inactive'
+    # Fail closed on code/unit files changed since the audited preflight.
+    [[ $(installed_hashes) == "$(cat "$OUT/installed.sha256")" ]] || safety 'installed code or loaded unit layout changed'
     S findmnt --mountpoint /srv/images.nbd >/dev/null || safety 'image volume missing'
     [[ $(S ip -4 -o addr show scope global | awk '$4 ~ /^172\.19\.19\./ {split($4,a,"/"); print a[1]}') == "$DATA" ]] || safety 'server address changed'
+}
+installed_hashes() {
+    S sha256sum /usr/local/libexec/nbd-server /usr/local/libexec/nbd-resource.sh /usr/local/libexec/nbd-observer.sh \
+       /etc/systemd/system/nbd-{initialize.service,control.socket,control@.service,export@.socket,export@.service,scan.service,scan.timer,observer-scan.service} || return 1
+    C sha256sum /usr/local/libexec/nbd-monitor /etc/nbd-monitor.conf \
+       /etc/systemd/system/nbd@.service.d/{monitor.conf,timeout.conf} /etc/systemd/system/nbd-monitor@.service || return 1
+    S systemctl cat nbd-initialize.service nbd-control.socket nbd-control@.service nbd-export@.socket nbd-export@.service nbd-scan.service nbd-scan.timer nbd-observer-scan.service || return 1
+    C systemctl cat nbd@nbd0.service nbd-monitor@nbd0.service
 }
 preflight() {
     [[ $(S hostname) == nbd-test-r04 ]] || die 'server hostname mismatch'
@@ -134,15 +144,29 @@ systemctl cat nbd@nbd0.service nbd-monitor@nbd0.service
 [[ $(systemctl is-enabled nbd@nbd0.service 2>/dev/null || :) == disabled ]]
 [[ $(systemctl is-enabled nbd-monitor@nbd0.service 2>/dev/null || :) == disabled ]]
 awk '$1~/^nbd[0-9]+$/ && $1!="nbd0"{bad=1}END{exit bad}' /etc/nbdtab
+for d in /sys/class/block/nbd*; do
+    [[ -e $d ]] || continue
+    [[ ${d##*/} =~ ^nbd[0-9]+$ ]] || continue
+    [[ $(cat "$d/size") == 0 && ! -e $d/pid && -z $(ls -A "$d/holders") ]]
+done
+while read -r u _; do
+    [[ -z $u ]] && continue
+    a=$(systemctl show -p ActiveState --value "$u"); [[ $a == inactive || $a == failed ]]
+done < <(systemctl list-units --all --plain --no-legend 'nbd@*.service' 'nbd-monitor@*.service')
 TOOLS
     verify_code || die 'installed file hash mismatch'
     inventory || die 'registry baseline mismatch'
     for p in {10930..10934}; do view "$p" publish=no protection=clear ownership=idle || die "historical port $p changed"; done
     for p in {10935..10937}; do view "$p" publish=yes protection=blocked ownership=idle status=unavailable || die "historical protection $p changed"; done
     history_hash > "$OUT/history.sha256"
+    installed_hashes > "$OUT/installed.sha256"
     S cat "$RUNTIME/boot"
     S systemctl show nbd-scan.service nbd-observer-scan.service -p After -p Before -p Wants
     C systemctl show nbd@nbd0.service -p ExecStart -p ExecStop -p ExecStartPre -p ExecStopPost
+    local native_unit
+    native_unit=$(C systemctl cat nbd@nbd0.service)
+    [[ $native_unit == *'ExecStart=/usr/sbin/nbd-client %i'* && $native_unit == *'ExecStop=/usr/sbin/nbd-client -d /dev/%i'* ]] || die 'unexpected native template'
+    [[ $(S systemctl show -p After --value nbd-observer-scan.service) == *nbd-scan.service* ]] || die 'observer ordering mismatch'
     guard_shared
     free_client || die 'nbd0 not confirmed free'
     observer_off || die 'observer not stopped'
@@ -282,4 +306,34 @@ evidence() {
     C journalctl -b -u nbd@nbd0.service -u nbd-monitor@nbd0.service --no-pager -n 35
     S journalctl -b -u nbd-scan.service -u nbd-observer-scan.service --no-pager -n 30
     S journalctl -b -u 'nbd-control@*.service' --no-pager -n 40
+}
+
+# Keep invocation unconditional: testing a function as an if/|| condition suppresses
+# errexit in nested Bash functions. Return a classified result in parent variables.
+execute_case() {
+    local fn=$1 scope=$2 log=$3 post=0
+    set +e
+    ( set -euo pipefail
+      guard_shared
+      if [[ $scope == device || $scope == shared ]]; then free_client || blocked 'client_not_free'; fi
+      "$fn"
+    ) > "$log" 2>&1
+    rc=$?
+    ( set +e; evidence ) >> "$log" 2>&1
+    # Check shared invariants even after the last case and after local failures.
+    if [[ ! -e $OUT/STOP ]]; then
+        ( set -euo pipefail; guard_shared ) >> "$log" 2>&1
+        post=$?
+        if ((post)); then touch "$OUT/STOP"; fi
+    fi
+    set -e
+    case $rc in
+        0) result=PASS reason=assertions_satisfied ;;
+        10) result=FAIL reason=assertion_failed ;;
+        11) result=INCONCLUSIVE reason=insufficient_evidence ;;
+        12) result=BLOCKED reason=precondition_failed ;;
+        13) result='SAFETY STOP'; reason=unsafe_state; touch "$OUT/STOP" ;;
+        *) result=INCONCLUSIVE reason=unexpected_command_failure ;;
+    esac
+    if [[ -e $OUT/STOP ]]; then result='SAFETY STOP'; reason=shared_state_or_transport_uncertain; fi
 }

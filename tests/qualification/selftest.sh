@@ -25,3 +25,22 @@ grep -q '^Q06-COLD ' "$tmp/reg"
 if bash "$here/run.sh" --group Q99; then exit 1; fi
 [[ ! -e $tmp/REMOTE_CALLED ]]
 echo 'PASS plan/group/regression selection, invalid argument, no lab access'
+
+source "$here/lib/common.sh"
+OUT=$tmp; export OUT
+guard_shared() { [[ ! -e $OUT/bad_shared ]] || safety 'mock shared failure'; }
+free_client() { [[ ! -e $OUT/busy ]]; }
+evidence() { echo evidence >> "$OUT/evidence-count"; }
+mock_fail() { fail 'synthetic local failure'; }
+mock_ok() { touch "$OUT/later"; }
+mock_errexit() { false; touch "$OUT/must_not_exist"; }
+mock_shared() { touch "$OUT/bad_shared"; }
+execute_case mock_fail server "$tmp/one"; [[ $result == FAIL && ! -e $OUT/STOP ]]
+execute_case mock_ok server "$tmp/two"; [[ $result == PASS && -e $OUT/later ]]
+execute_case mock_errexit server "$tmp/three"; [[ $result == INCONCLUSIVE && ! -e $OUT/must_not_exist ]]
+touch "$OUT/busy"
+execute_case mock_ok device "$tmp/four"; [[ $result == BLOCKED && ! -e $OUT/STOP ]]
+execute_case mock_shared server "$tmp/five"; [[ $result == 'SAFETY STOP' && -e $OUT/STOP ]]
+[[ $(wc -l < "$OUT/evidence-count") == 5 ]]
+[[ ! -e $tmp/REMOTE_CALLED ]]
+echo 'PASS local FAIL continuation, errexit, device dependency, post-case shared safety stop, evidence collection'

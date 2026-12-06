@@ -1,0 +1,82 @@
+# R06 — M2 L1 自动化资格验收工具
+
+依据 [M2 实施规范](../../docs/M2-IMPLEMENTATION-SPEC.md)。本轮只增加测试资产、CI 与文档；不改产品、时间参数、正式安装方式或 M1 冻结 SHA。R07 主候选 c923c60050e419240ae24e6c3dd7ecede2d3fcac（产品目录及实际安装文件按此校验）。全部 Q 仍 OPEN。
+
+## 1. 运行入口
+
+在 Sandbox01 的仓库 checkout 中：
+
+    export GIT_PAGER=cat
+    git switch iteration/v0.1.0
+    git pull --ff-only
+    git log -1 --oneline
+    bash tests/qualification/run.sh --all
+
+默认只列举计划，不访问 Incus/SSH。R07 经批准后，在同一终端运行：
+
+    bash tests/qualification/run.sh --all --execute --shared
+
+--shared 显式批准本轮固定实验容器的普通 Initialize restart、暂停/恢复 Scan、受控容器 restart；不包含宿主重启或真实断电。省略它，三个共享域用例记录 DEFERRED。使用前确保整个专用实验环境由本操作者独占，网络、存储、镜像及设备均不与生产冲突，无其他管理者/自动化连接。此工具不安装、升级或修复现有部署。预检失败时先保存日志，不通过删除状态或降低准入检查重试。
+
+    bash tests/qualification/run.sh --group Q05,Q09
+    bash tests/qualification/run.sh --group Q05,Q09 --execute
+    bash tests/qualification/run.sh --regression /tmp/NBD-M2-.../results.tsv
+    bash tests/qualification/run.sh --regression /tmp/NBD-M2-.../results.tsv --group Q05 --execute
+
+--regression 从显式结果 TSV 选择 FAIL/INCONCLUSIVE/BLOCKED/SAFETY STOP；--group 可合并新用例。它不是自动修复或重启历史失败资源。每次用新实验资源，先审查上轮现场与产品候选。R06 固定 M1 代码，R08 修订后必须审核新版本 pin 和受影响的断言，不能跳过校验。计划接口和后续重复测试可复用，不声称现阶段可针对任意候选自动安装。
+
+## 2. 初始平台和安全范围
+
+固定 ct:nbd-test-r04 / 172.19.19.38、Sandbox00 / silicat@172.16.16.190（数据路由源 172.19.19.190）、nbd0。只使用 /srv/images.nbd 上唯一新建 M2.XXXXXXXX 目录，11040～11299（排除 11120），逐个检查登记、持久、运行、观察文件及 socket 冲突；不使用 R04 的八个镜像，不修改 R02 容器，不自动 Unlock。已知历史 10930～10934 No/Clear/Idle，10935～10937 Yes/Blocked/Idle。预检要求历史定义、保护、实际版本及系统状态符合预期。历史持久档案 hash 在每用例前后核对。若共享状态未知或远端超时/失联，停止后续变更，不尝试强制恢复。
+
+默认用例串行，内部并发仅限指定竞争样本。每个用例独立 subshell；局部断言 FAIL 后在共享 guard 成立时继续独立用例，设备被占用则阻断后续设备用例；共享 guard 失效则 SAFETY STOP。不是证明任意故障可隔离，采取保守阻断。独立测试的入口前提不满足或命令失败分别记 BLOCKED/INCONCLUSIVE，不计 PASS。使用真实 systemd 与控制通道，保留固定产品期限。R06 不修改已部署产品以插入接缝。R05 的持锁时间问题改用 readiness/release 和确认冲突码 75；超时仅约束工具，不替代产品期限。
+
+初始矩阵 24 个登记 ID：13 个默认实机用例、3 个需显式共享窗口、8 个明确延期项目。另有 10 个完全隔离的 E1 部分提交夹具（见第 4 节）。这不是 24 项 E2，也不意味着所有 Q 均具备完整覆盖。
+
+| 实机用例 | 核心证据 |
+|---|---|
+| Q01-STATIC | Add/Modify/Publish/Unpublish/Remove 静态分离、保留镜像 |
+| Q01-ADD-RACE | 两个不同定义并发写入及独立身份 |
+| Q04-ALIAS | 同 inode 硬链接的冲突拒绝 |
+| Q03-RESERVE-RACE | 实际 TCP 并发预约、同轮幂等、Held 拒绝 Unpublish |
+| Q09-EXPIRY | 真实 30s、空闲 Scan、not_started receipt、旧 Session 拒绝 |
+| Q05-CORE | 实际 Managed data I/O、无观察安排、同轮 normal receipt |
+| Q05-REPLAY | 新 Held 下旧 Confirm、150s 历史响应资格、档案不变 |
+| Q08-OBSERVER | 真实 worker SIGKILL、Gap/Recovery、Core I/O 及正常退出 |
+| Q08-H-LOCK | H 持锁握手、独立资源真实到期、核心档案不变 |
+| Q03-FAULT | 专用 QEMU SIGKILL、Blocked、客户端真实 failed、Unlock 拒绝 |
+| Q05-CLOSING | 真实原生 attach/detach，手工合法 Close，120s，迟到 Confirm |
+| Q10-READONLY | Status/show/check 对预约权威事实无副作用 |
+| Q09-SCALE | 8 个同时发布但非同时活跃资源的初步开销样本 |
+| Q06-INIT-RESTART | 普通 Initialize restart 保留 Epoch 与持久档案 |
+| Q09-EVENT-EXPIRY | 停 Scan 后只读、过期实际 Export 拒绝、恢复 Scan |
+| Q06-COLD | 容器受控 restart，新 Epoch、全持久 hash、Blocked 不开放、新正常轮 |
+
+未安装 Observer 的干净客户端以及干净 Native systemd 组合仍复用 M1 证据并等待后续平台验证，R06 不为了切换模式在线删除全局 Core hooks。Q05-CLOSING 为真实原生事实和手工协议，不是自动 Finalize 故障矩阵。真实独立数据竞争、控制丢包/keepalive 网络注入、中央日志端、实际存储 I/O 停滞/断电、完整合法 Unlock、安装迁移回退、非当前生产目标显式延期。下一轮按问题与平台条件扩充，不假定这些是 Q 的全部子项。
+
+## 3. 输出、回归与资源保全
+
+每次执行创建 /tmp/NBD-M2-时间.随机目录，包含：
+
+- run-info：固定 product SHA、工具 HEAD、端点、新镜像目录、客户端配置备份；
+- preflight.log、history.sha256、installed.sha256、nbdtab.before：原始基线；
+- allocations.tsv：先登记端口/case/image，再创建镜像；别名用例另有同目录 alias；
+- CASE.log：命令、实际回复、断言、端口档案、原生 unit、客户端状态及 Journal；
+- results.tsv：case_id、关联 Q、scope、结果、rc、耗时、原因；用于回归选项与人工问题台账；
+- STOP：共享状态/传输不可信标识，阻断后续变更。
+
+保留输出目录并复制至持久审计位置，/tmp 不保证跨重启。不要提交完整未脱敏日志。用户可上传综合终端输出及 results.tsv、相关 case.log。回执中的缺陷编号、P0/P1/P2 和证据等级在日志审核后确定，运行器不自动裁定 E3 或关闭 Q。若退出非零并不意味着全部用例均失败；查看实际 TSV。只有 PASS/DEFERRED 时程序可退出 0，不代表完成所有资格验收。
+
+所有新镜像、失败及成功后的业务档案默认留存，不自动删除。仅静态用例按合法 Remove 退役定义，保留镜像。正常用例合法 Unpublish；故障样本原样隔离。配置 /etc/nbdtab 逐次仅改 nbd0，原文件本地及客户端备份保留；最终映射留在最近测试资源，不自动启动，也不盲目恢复配置。若客户端仍连接、Observer 未停止、timer 未恢复或共享事实不可信，先审核日志，不自动强制清理。试验隔离、回收、合法恢复与下一次重复使用需显式确认。
+
+## 4. 确定性检查（E1）
+
+    bash tests/qualification/selftest.sh
+    # 只在隔离 CI 或经批准的独立 root 测试环境：
+    sudo bash tests/qualification/fault-smoke.sh
+
+selftest 不访问 L1，检查 Bash 语法、计划/Q/回归选择、无远程访问、局部 FAIL 后继续、errexit、设备前置阻断及共享失败停止。fault-smoke 在独立临时目录中使用真实冻结 Bash 产品、模拟 systemctl、定向 sync 错误及合成 Ready，覆盖 Add 文件/目录同步、Remove 目录、Publish 目录、Held 文件/目录、Block 文件、预约 Clear 目录、normal Clear 文件/目录失败及同轮有限重试。不会修改实际 systemd、产品配置、内核 NBD 或真实持久档案。合成档案不是真实原生证据，不代替真实设备失电。每项独立运行并打印结果；错误必须分析是测试工具还是产品，CI 通过也仅 E1。既有 R01/R03 smoke 继续执行。
+
+## 5. R06 出口
+
+R06 交付首轮测试候选及 CI 检查；L1 实机尚未执行。先审核实际 R07 日志，再集中修订产品和扩充未覆盖用例。R06 代码只在测试目录与 CI，M1 产品不变，不启动生产迁移或解除历史保护。

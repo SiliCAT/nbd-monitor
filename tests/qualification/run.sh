@@ -82,6 +82,12 @@ if ((rc)); then
     done
     cat "$OUT/results.tsv"; echo "STOP: inspect $OUT/preflight.log"; exit 2
 fi
+# Save the original mapping both locally and on the dedicated client before any change.
+backup=$(C mktemp /etc/nbdtab.M2.XXXXXXXX)
+[[ $backup =~ ^/etc/nbdtab\.M2\.[a-zA-Z0-9]{8}$ ]] || die 'unexpected backup path'
+C cp -p -- /etc/nbdtab "$backup"
+[[ $(C cat "$backup") == "$(cat "$OUT/nbdtab.before")" ]] || die 'nbdtab changed after preflight'
+printf 'nbdtab_backup=%s\n' "$backup" >> "$OUT/run-info"
 # Setup only the new private image directory, not any existing resource.
 IMG=$(S mktemp -d /srv/images.nbd/M2.XXXXXXXX)
 [[ $IMG =~ ^/srv/images\.nbd/M2\.[a-zA-Z0-9]{8}$ ]] || die 'unexpected image directory'
@@ -102,27 +108,7 @@ for line in "${plan[@]}"; do
     elif [[ -e $OUT/STOP ]]; then
         result=BLOCKED reason=shared_safety_stop
     else
-        # No "if (case)" or "case || ..." around subshell: Bash errexit remains effective.
-        set +e
-        ( set -euo pipefail
-          guard_shared
-          if [[ $scope == device || $scope == shared ]]; then free_client || blocked 'client_not_free'; fi
-          "$fn"
-        ) > "$log" 2>&1
-        rc=$?
-        # Always collect evidence, including on failure. No destructive cleanup.
-        ( set +e; evidence ) >> "$log" 2>&1
-        set -e
-        case $rc in
-            0) result=PASS reason=assertions_satisfied ;;
-            10) result=FAIL reason=assertion_failed ;;
-            11) result=INCONCLUSIVE reason=insufficient_evidence ;;
-            12) result=BLOCKED reason=precondition_failed ;;
-            13) result='SAFETY STOP'; reason=unsafe_state; touch "$OUT/STOP" ;;
-            *) result=INCONCLUSIVE reason=unexpected_command_failure ;;
-        esac
-        # A transport failure or failed shared restoration always overrides a local outcome.
-        if [[ -e $OUT/STOP ]]; then result='SAFETY STOP'; reason=shared_state_or_transport_uncertain; fi
+        execute_case "$fn" "$scope" "$log"
         cat "$log"
     fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$CASE" "$groups" "$scope" "$result" "$rc" "$((SECONDS-start))" "$reason" >> "$OUT/results.tsv"

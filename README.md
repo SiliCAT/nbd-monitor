@@ -8,6 +8,8 @@
 
 M2 工程总指导：[M2 成熟度提升与生产准入实施规范 v0.1](docs/M2-IMPLEMENTATION-SPEC.md)（测试前置、广覆盖、集中收敛、滚动回归；优先现有主平台，少轮次执行）。
 
+R06 自动化测试资产：[执行入口及 R07 首轮清单](tests/qualification/README.md)。仅显式 --execute 访问固定 L1 实验平台；当前未取得 R07 实机结果。
+
 使用手册（M1 实验版）：[服务端管理员手册](docs/SERVER-ADMIN-MANUAL.md) · [客户端用户手册](docs/CLIENT-USER-MANUAL.md)。
 
 ---
