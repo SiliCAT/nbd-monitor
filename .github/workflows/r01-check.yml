@@ -1,4 +1,4 @@
-name: R03 isolated code checks
+name: R06 isolated code and qualification checks
 on:
   push:
     branches:
@@ -9,7 +9,7 @@ permissions:
 jobs:
   code:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Syntax and version
@@ -28,3 +28,8 @@ jobs:
         run: sudo bash tests/r01-smoke.sh
       - name: Optional observer deterministic checks
         run: sudo bash tests/r03-observer-smoke.sh
+
+      - name: Qualification runner offline checks
+        run: bash tests/qualification/selftest.sh
+      - name: Qualification deterministic partial-commit matrix
+        run: sudo bash tests/qualification/fault-smoke.sh
