@@ -12,11 +12,11 @@
     git log -1 --oneline
     bash tests/qualification/run.sh --all
 
-默认只列举计划，不访问 Incus/SSH。R07 经批准后，在同一终端运行：
+默认只列举计划，不访问 Incus/SSH。全量执行经批准后，在同一终端运行：
 
     bash tests/qualification/run.sh --all --execute --shared
 
---shared 显式批准本轮固定实验容器的普通 Initialize restart、暂停/恢复 Scan、受控容器 restart；不包含宿主重启或真实断电。省略它，三个共享域用例记录 DEFERRED。使用前确保整个专用实验环境由本操作者独占，网络、存储、镜像及设备均不与生产冲突，无其他管理者/自动化连接。此工具不安装、升级或修复现有部署。预检失败时先保存日志，不通过删除状态或降低准入检查重试。
+--shared 显式批准本轮固定实验容器的普通 Initialize restart、暂停/恢复 Scan、受控容器 restart；不包含宿主重启或真实断电。省略它，共享域用例记录 DEFERRED。使用前确保整个专用实验环境由本操作者独占，网络、存储、镜像及设备均不与生产冲突，无其他管理者/自动化连接。此工具不安装、升级或修复现有部署。预检失败时先保存日志，不通过删除状态或降低准入检查重试。
 
     bash tests/qualification/run.sh --group Q05,Q09
     bash tests/qualification/run.sh --group Q05,Q09 --execute
@@ -87,3 +87,24 @@ R06 交付首轮测试候选及 CI 检查；[R07 实机回执](../../docs/R07-LI
 - CASE.server.log、CASE.client.log 保存详细证据，CASE.log 保留业务断言与证据索引；每次 guard 的完整 inventory、历史 hash、unit/卷检查及安装快照另存 CASE.guard.随机文件，终端不再重复打印完整 List。直接业务命令的输出不压缩。双端各自取 epoch 秒作为 Journal 起始时间，不使用固定尾部行数；边界秒可能重叠，不能证明日志持久性。受控重启之前另存 CASE.server-before-restart.log，避免旧 volatile Journal 随重启消失；若预采集失败则不重启。
 - inventory 合并远程解析与 List，unit/卷/IP 合并，安装文件与 systemctl cat 按端批量；端口搜索按本轮 ledger 单调推进并在一次远程调用内检查实际候选，不逐端口往返；分配先写 ledger 再建镜像。保留每用例前后 guard、原业务断言和产品时间；不使用并发执行独立实机用例提高速度。新增固定保护校验 11052/11053（R07 持久 SHA256），不得变更历史样本。
 - 本轮不自动删除或迁移历史证据，不宣称补回 R07 缺失的 10 个逐端口快照。实际远程耗时改善需在后续代表性实机验证，不以 CI 模拟计为 E2。现有 16 个 R07 PASS 不要求全量重跑，R09 结合扩展用例选择代表性回归。
+
+## 7. R08 第二批资产与 R09 选择
+
+新增四项实机候选（全部尚未执行）：
+
+| Case | 新增实机证据 | 范围 |
+|---|---|---|
+| Q09-HISTORY-RETIRE | 当前终态保留、真150s、合法新轮触发历史 Session/Run 实际删除 | device |
+| Q09-REPEAT | 六次实际 Core 连接、逐轮身份/数据/退出快照 | device |
+| Q04-UNRELATED-R | 无关资源 R 锁持有前后均确认，本轮正常退出 | device |
+| Q10-CONTROL-RETRY | 专用容器控制 listener 短暂停止，真实 Admission 与 Close 重试、同轮正常 | shared |
+
+矩阵扩至20个实机候选（其中4个需 --shared）、8个延期。第2节的24项是R06/R07历史基线。控制 listener 中断只验证连接拒绝/恢复，不代替网络黑洞、末次回复丢失、TCP keepalive 或独立双客户端故障。--shared 还显式包含本项受控 listener 停启；整个专用容器必须独占且无其他活动轮次。中断由脚本 trap 尽力恢复基础设施，不强制修改业务状态；若运行器被不可捕获信号终止或远端失联，须只读审核再由管理员恢复 listener，不默认继续测试。
+
+新增 --case ID,ID 精确选择，可与 --regression/--group 取并集；--all 为全部。未知 ID 拒绝。建议 R09 将多资源证据及受控重启回归与四个新用例放在同一轮，而非全量重复 R07。候选清单（先只读列计划）：
+
+    bash tests/qualification/run.sh --case Q01-ADD-RACE,Q08-H-LOCK,Q09-SCALE,Q06-COLD,Q09-HISTORY-RETIRE,Q09-REPEAT,Q04-UNRELATED-R,Q10-CONTROL-RETRY
+
+经审核再加 --execute --shared。R09 产品 pin 保持 M1 c923c60；四个新增实机候选尚未取得实际证据。不要用 --all 无必要重复16项历史用例。回归上轮异常须根据实际影响扩充；R09 不包含合法 Unlock。
+
+新增 E1：Unpublish 目录同步失败；Held 后 ownership、Session、current 的运行档案替换失败；normal handoff=done 写入失败；历史 L3 退役后 Run 删除失败。合计16项夹具，仍非实际失电或真实原生事实。Q07 专项设计见 [Unlock 草案](../../docs/M2-UNLOCK-DESIGN-DRAFT.md)。
