@@ -18,6 +18,8 @@ Q09-HISTORY-RETIRE|Q05,Q09|device|case_history_retire|real normal history expiry
 Q09-REPEAT|Q05,Q08,Q09,Q12|device|case_repeat|six consecutive actual Core cycles one resource
 Q04-UNRELATED-R|Q03,Q04,Q09|device|case_unrelated_r|other resource lock held during actual normal exit
 Q10-CONTROL-RETRY|Q05,Q10|shared|case_control_retry|controlled listener outage during actual admit and finalize
+Q03-NQ-FLUSH|Q03,Q07|device|case_nq_flush|real pending TCP connections rejected and native FlushPending observed
+Q03-NQ-RESET|Q03,Q07|shared|case_nq_reset|new Blocked sample native Stop Start and Restart comparison
 Q06-INIT-RESTART|Q06,Q09|shared|case_init_restart|same Epoch ordinary Initialize restart
 Q09-EVENT-EXPIRY|Q03,Q09,Q10|shared|case_event_expiry|paused Scan stale reservation and rejected actual Export
 Q06-COLD|Q02,Q06|shared|case_cold|controlled container restart persistent identities
@@ -569,4 +571,40 @@ FINAL
     normal; round_snapshot retry
     trap - EXIT
     unpublish
+}
+
+# NQ experiments operate only on fresh allocated images; never fabricate a product
+# transition or perform Unlock on the frozen product.
+nq_native() {
+    local mode=$1 rc=0
+    S bash -se -- "$P" "$IMAGE" "$mode" < "$HERE/lib/native-queue.sh" || rc=$?
+    [[ ! -e $OUT/STOP ]] || safety 'NQ transport uncertainty'
+    case $rc in
+        0) ;;
+        13) safety 'NQ native authority or unauthorized data violation' ;;
+        *) uncertain "NQ $mode did not obtain conclusive evidence rc=$rc" ;;
+    esac
+}
+case_nq_flush() {
+    new_resource managed no; publish
+    nq_native flush
+    expect_view "$P" protection=clear ownership=idle status=available
+    # Actual legal next round on the SAME resource after denied probes were closed.
+    start_core; data_io; stop_core; normal; unpublish
+}
+case_nq_reset() {
+    quiet_shared
+    # Reuse exact R07 fault procedure on a NEW allocation, never the old samples.
+    case_fault
+    local before
+    before=$(hash_core "$P")
+    nq_native stop-start
+    [[ $before == "$(hash_core "$P")" ]] || safety 'Stop/Start changed Blocked authority'
+    nq_native restart
+    [[ $before == "$(hash_core "$P")" ]] || safety 'Restart changed Blocked authority'
+    expect_view "$P" protection=blocked ownership=occupied status=unavailable
+    local id r; id=$(sid)
+    r=$(ctl admit "$P" "$id" "$NAME" m2-nq) || uncertain 'post-reset denied admission transport'
+    [[ $r == "1 rejected $id "* ]] || safety 'post-reset admission accepted'
+    # Keep Blocked sample and its original Publication. No product Unlock exists.
 }

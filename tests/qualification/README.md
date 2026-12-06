@@ -108,3 +108,13 @@ R06 交付首轮测试候选及 CI 检查；[R07 实机回执](../../docs/R07-LI
 经审核再加 --execute --shared。R09 产品 pin 保持 M1 c923c60；四个新增实机候选尚未取得实际证据。不要用 --all 无必要重复16项历史用例。回归上轮异常须根据实际影响扩充；R09 不包含合法 Unlock。
 
 新增 E1：Unpublish 目录同步失败；Held 后 ownership、Session、current 的运行档案替换失败；normal handoff=done 写入失败；历史 L3 退役后 Run 删除失败。合计16项夹具，仍非实际失电或真实原生事实。Q07 专项设计见 [Unlock 草案](../../docs/M2-UNLOCK-DESIGN-DRAFT.md)。
+
+## 8. R08 第三批：原生队列研究（Unlock v0.3）
+
+[原生队列研究设计](../../docs/R08-NATIVE-QUEUE-EXPERIMENTS.md)。新增 Q03-NQ-FLUSH（device）与 Q03-NQ-RESET（shared），共22个可执行候选、5个共享窗口、8个延期。两项均使用全新分配资源；不会写产品权威档案、安装测试 unit 或实施 Unlock。--shared 还明确授权 Q03-NQ-RESET 在新建且已真实 Blocked 的实验资源上受控停止/启动及重启原数据 Socket；不涉及其他资源。发生失败保留现场，不自动重试或恢复 Socket，不影响已存历史保护。后续 Q06-COLD 若获授权仍须经过原有 quiet_shared 审核。
+
+R09 推荐计划（四项工具代表性回归、四项新增业务、两项 NQ；运行顺序由登记矩阵决定，冷启动在最后）：
+
+    bash tests/qualification/run.sh --case Q01-ADD-RACE,Q08-H-LOCK,Q09-SCALE,Q06-COLD,Q09-HISTORY-RETIRE,Q09-REPEAT,Q04-UNRELATED-R,Q10-CONTROL-RETRY,Q03-NQ-FLUSH,Q03-NQ-RESET
+
+审核后追加 --execute --shared。不必重复 R07 全量。NQ 失败或不确定并不自动说明产品缺陷；必须区分真实越权、安全拒绝、内核/systemd 行为与实验编排不足。Q07-RECOVERY、完整独立客户端竞争仍延期。CI 只验证语法与选择，不等于实际 TCP/Socket 证据。

@@ -7,7 +7,7 @@ mkdir "$tmp/bin"
 # If plan execution accidentally reaches any remote tool, leave an unmistakable sentinel.
 for x in ssh incus; do printf '#!/bin/bash\ntouch "%s/REMOTE_CALLED"\nexit 99\n' "$tmp" > "$tmp/bin/$x"; chmod 700 "$tmp/bin/$x"; done
 export PATH="$tmp/bin:$PATH"
-for f in "$here/run.sh" "$here/cases.sh" "$here/lib/common.sh" "$here/lib/evidence.sh" "$here/fault-smoke.sh"; do bash -n "$f"; done
+for f in "$here/run.sh" "$here/cases.sh" "$here/lib/common.sh" "$here/lib/evidence.sh" "$here/lib/native-queue.sh" "$here/fault-smoke.sh"; do bash -n "$f"; done
 bash "$here/run.sh" --all > "$tmp/all"
 grep -q '^Q01-STATIC ' "$tmp/all"
 grep -q '^Q06-COLD ' "$tmp/all"
@@ -118,3 +118,10 @@ grep -q '^Selected=3 ' "$tmp/union"
 if bash "$here/run.sh" --case Q99-MISSING; then exit 1; fi
 [[ ! -e $tmp/REMOTE_CALLED ]]
 echo 'PASS exact case selection, regression union and unknown ID rejection'
+
+bash "$here/run.sh" --case Q03-NQ-FLUSH,Q03-NQ-RESET > "$tmp/nq"
+grep -q '^Q03-NQ-FLUSH .*device ' "$tmp/nq"
+grep -q '^Q03-NQ-RESET .*shared ' "$tmp/nq"
+grep -q '^Selected=2 execute=0 shared=0' "$tmp/nq"
+[[ ! -e $tmp/REMOTE_CALLED ]]
+echo 'PASS NQ plan selection and helper syntax; no native lab operation'
