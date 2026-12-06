@@ -1,6 +1,8 @@
 [Unit]
 Description=NBD session timeout scan
-After=network.target
+After=network.target nbd-initialize.service
+ConditionPathExists=/run/nbd-server/boot
+Wants=nbd-observer-scan.service
 
 [Service]
 Type=oneshot

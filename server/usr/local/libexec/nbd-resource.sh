@@ -109,6 +109,7 @@ lock_resource() {
     exec {resource_fd}<"$directory/lock"
     case ${1:-write} in
         read) flock -s "$resource_fd" ;;
+        snapshot) flock -sn "$resource_fd" ;;
         scan) flock -xn "$resource_fd" ;;
         *) flock -x "$resource_fd" ;;
     esac || die "resource_lock_failed"
@@ -305,6 +306,8 @@ check_static() {
         ! exists "$directory/publication" && ! exists "$directory/transition" && socket_down && service_quiet || die "not_static"
     load_current
     available_current || die "unfinished_lifecycle"
+    # A visible No after a failed directory fsync is not yet a durable No.
+    sync -- "$persistent/$port.state" && sync -- "$persistent" || die "static_sync_failed"
 }
 parse_candidate() {
     candidate_image= candidate_export= candidate_mode=
@@ -402,9 +405,10 @@ unpublish_locked() {
     "$systemctl" stop "nbd-export@$port.socket" || die "socket_stop_failed"
     lock_resource
     load_authority && [[ ${pub[publication]} == "$expected" && ${pub[gate]} == closed && ${own[kind]} == idle && ${ps[protection]} == clear ]] && socket_down && service_quiet || die "unpublish_recheck_failed"
+    # Durable No must precede retirement of closed runtime authority.
+    ps[publish]=no; persist_save || die "unpublish_commit_failed"
     rm -- "$directory/publication" || die "publication_retire_failed"
     owner_idle "${ids[$port]}" - "${modes[$port]}"
-    ps[publish]=no; persist_save || die "unpublish_commit_failed"
     log "event=unpublish"
 }
 manage_publication() {
@@ -580,9 +584,18 @@ show_resource() {
     lock_resource read
     load_current
     status_resource
-    printf 'port=%s resource_id=%s publish=%s protection=%s ownership=%s gate=%s status=%s reason=%s\n' \
-        "$port" "${ps[resource_id]:--}" "${ps[publish]:-unknown}" "${ps[protection]:-unknown}" "${own[kind]:-unknown}" "${pub[gate]:-unknown}" \
-        "$([[ $status_reason == - ]] && printf available || printf unavailable)" "$status_reason"
+    local view_resource=${ps[resource_id]:--} view_publish=${ps[publish]:-unknown}
+    local view_protection=${ps[protection]:-unknown} view_owner=${own[kind]:-unknown} view_gate=${pub[gate]:-unknown}
+    local view_reason=$status_reason view_mode=${pub[mode]:-${own[mode]:-unknown}}
+    local view_phase=${state[phase]:--} view_session=${state[session]:--} view_run=${state[run]:--}
+    observation_path=
+    observer_snapshot || :
+    unlock_resource
+    observer_view
+    printf 'port=%s resource_id=%s publish=%s protection=%s ownership=%s gate=%s status=%s reason=%s mode=%s phase=%s session=%s run=%s observation=%s\n' \
+        "$port" "$view_resource" "$view_publish" "$view_protection" "$view_owner" "$view_gate" \
+        "$([[ $view_reason == - ]] && printf available || printf unavailable)" "$view_reason" \
+        "$view_mode" "$view_phase" "$view_session" "$view_run" "$observation_status"
 }
 list_resources() {
     require_epoch; load_config
@@ -592,7 +605,17 @@ list_resources() {
     for d in "$runtime"/port-* "$persistent"/*.state; do
         exists "$d" || continue
         p=${d##*/}; p=${p#port-}; p=${p%.state}
-        if valid_port "$p"; then all[$p]=1; fi
+        if valid_port "$p"; then
+            # A normal retired or failed-add empty runtime shell owns no resource.
+            # Never hide persistent/current/publication/ownership or history.
+            if [[ ! ${ids[$p]+set} ]] && ! exists "$persistent/$p.state" &&
+                [[ $d == "$runtime/port-$p" ]] && safe_dir "$d" &&
+                safe_file "$d/lock" && safe_dir "$d/runs" &&
+                [[ -z $(find "$d" -mindepth 1 ! -path "$d/lock" ! -path "$d/runs" -print -quit) ]]; then
+                continue
+            fi
+            all[$p]=1
+        fi
     done
     for port in "${!all[@]}"; do
         (show_resource) || printf 'port=%s status=unavailable reason=unknown\n' "$port"

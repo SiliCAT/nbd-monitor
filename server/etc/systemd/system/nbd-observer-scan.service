@@ -1,0 +1,16 @@
+[Unit]
+Description=Optional NBD observation scan
+After=nbd-initialize.service
+ConditionPathExists=/run/nbd-server/boot
+ConditionPathIsDirectory=/etc/nbd-observer.d
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/local/libexec/nbd-server observer-scan
+TimeoutStartSec=10s
+TimeoutStopSec=1s
+StandardOutput=journal
+StandardError=journal

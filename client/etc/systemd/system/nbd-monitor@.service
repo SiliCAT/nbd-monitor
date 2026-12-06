@@ -1,16 +1,14 @@
-# v0.0.2 — runtime heartbeat only; native nbd@ owns finalization.
+# Optional Observer, follows Core context without a reverse dependency.
 [Unit]
-Description=Client-side NBD session monitor for %i (experimental)
+Description=Client-side NBD session monitor for %i (optional)
 Wants=network-online.target
 After=network.target network-online.target
-PartOf=nbd@%i.service
 DefaultDependencies=no
 Before=shutdown.target
 Conflicts=shutdown.target
 
 [Service]
-Type=notify
-NotifyAccess=all
+Type=simple
 ExecStart=/usr/local/libexec/nbd-monitor run %i
 TimeoutStartSec=15s
 TimeoutStopSec=10s
@@ -21,3 +19,6 @@ Group=root
 UMask=0077
 StandardOutput=journal
 StandardError=journal
+
+[Install]
+WantedBy=nbd@%i.service

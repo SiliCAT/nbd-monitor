@@ -280,10 +280,65 @@ observe_stop() {
     log "event=native_stop native_invocation=$native_id native=$native code=$native_code status=$native_status device=$observed_device query_cs=$native_query_cs"
 }
 
+# Optional worker follows Core's atomic context/online markers.
+# It never owns admission, detach or finalize and never holds close.lock.
+heartbeat_allowed() {
+    load_context && [[ $admission == admitted ]] && marker online &&
+        ! marker stopping && ! marker closing
+}
 run() {
-    # R03: observer is an independent optional attachment. It is not
-    # needed for any R01 core entry or for a client to complete Close.
-    die "observer_deferred_r01"
+    local next_heartbeat=0 last_native= run_id= failures=0 last_error= detail
+    local expected_native expected_session worker_fd
+    local -a saved=()
+    exec {worker_fd}>"$directory/observer.lock"
+    flock -xn "$worker_fd" || die "observer_already_running"
+    while :; do
+        if heartbeat_allowed; then
+            if [[ $last_native != "$native_id" ]]; then
+                next_heartbeat=0 last_native=$native_id run_id= failures=0 last_error=
+                if [[ -r $directory/binding.$native_id ]] &&
+                    mapfile -t saved < "$directory/binding.$native_id" &&
+                    (( ${#saved[@]} == 3 )) && [[ ${saved[0]} == "$native_id" && ${saved[1]} == "$session" ]] &&
+                    valid_id "${saved[2]}"; then run_id=${saved[2]}; fi
+            fi
+            tick
+            if (( now >= next_heartbeat )); then
+                next_heartbeat=$((now + heartbeat_interval))
+                expected_native=$native_id expected_session=$session detail=-
+                if ! control "$request_window" heartbeat; then
+                    detail="$control_class:$control_fault"
+                elif [[ $reply == failed || $reply == rejected ]]; then
+                    detail="$reply:$reply_reason"
+                elif [[ ( $reply != active && $reply != closing ) || $reply_reason != - ]] || ! valid_id "$reply_run"; then
+                    detail=invalid_reply
+                elif [[ -n $run_id && $run_id != "$reply_run" ]]; then
+                    detail=run_mismatch
+                elif heartbeat_allowed && [[ $native_id == "$expected_native" && $session == "$expected_session" ]]; then
+                    run_id=$reply_run
+                    # One immutable binding per native invocation, never a shared
+                    # filename that a delayed old observer could overwrite.
+                    if [[ ! -e $directory/binding.$native_id && ! -L $directory/binding.$native_id ]]; then
+                        if save_local "binding.$native_id" "$native_id" "$session" "$run_id"; then
+                            log "event=heartbeat_bound run=$run_id"
+                        else
+                            detail=binding_save_failed
+                        fi
+                    fi
+                else
+                    detail=round_changed
+                fi
+                if [[ $detail != - ]]; then
+                    (( failures += 1 ))
+                    if [[ $detail != "$last_error" ]]; then log "event=heartbeat_degraded detail=$detail failures=$failures run=${run_id:--}"; fi
+                    last_error=$detail
+                elif (( failures > 0 )); then
+                    log "event=heartbeat_recovered failures=$failures run=$run_id"
+                    failures=0 last_error=
+                fi
+            fi
+        fi
+        sleep 1
+    done
 }
 
 record_final() {
@@ -344,10 +399,10 @@ finalize() {
     save_local closing "$native_id" || die "closing_save_failed"
     # Read an already-published atomic identity snapshot, never wait for observation.
     # Close/confirm still independently validate Session and Run.
-    if [[ -r $directory/binding ]] && mapfile -t saved < "$directory/binding" &&
-        (( ${#saved[@]} == 2 )) && [[ ${saved[0]} == "$native_id" ]] &&
-        valid_id "${saved[1]}"; then
-        expected_run=${saved[1]}
+    if [[ -r $directory/binding.$native_id ]] && mapfile -t saved < "$directory/binding.$native_id" &&
+        (( ${#saved[@]} == 3 )) && [[ ${saved[0]} == "$native_id" && ${saved[1]} == "$session" ]] &&
+        valid_id "${saved[2]}"; then
+        expected_run=${saved[2]}
     fi
 
     local verb=close attempts=0 retry_pending=no retry_exhausted=no
@@ -390,6 +445,15 @@ finalize() {
             break
         fi
         if [[ $reply == failed || $reply == rejected ]]; then
+            # Failed is a validated same-Session business reply; rejected may
+            # describe another current Run and must not establish a binding.
+            if [[ $reply == failed && $reply_run != - ]]; then
+                if [[ -n $expected_run && $expected_run != "$reply_run" ]]; then
+                    reason=run_mismatch
+                    break
+                fi
+                expected_run=$reply_run
+            fi
             reason=$reply_reason
             break
         fi

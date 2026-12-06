@@ -1,4 +1,4 @@
-name: R01 isolated code checks
+name: R03 isolated code checks
 on:
   push:
     branches:
@@ -16,6 +16,8 @@ jobs:
         run: |
           bash -n server/usr/local/libexec/nbd-server
           bash -n server/usr/local/libexec/nbd-resource.sh
+          bash -n server/usr/local/libexec/nbd-observer.sh
+          bash -n tests/r03-observer-smoke.sh
           bash -n client/usr/local/libexec/nbd-monitor
           bash -n tests/r01-smoke.sh
           test ! -e server/usr/local/libexec/nbd-state-io
@@ -24,3 +26,5 @@ jobs:
           test "$(client/usr/local/libexec/nbd-monitor --version)" = 'nbd-monitor 0.1.0'
       - name: Deterministic isolated resource checks
         run: sudo bash tests/r01-smoke.sh
+      - name: Optional observer deterministic checks
+        run: sudo bash tests/r03-observer-smoke.sh

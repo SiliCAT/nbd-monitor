@@ -26,6 +26,7 @@ tick() {
 
 # Trusted installed code only, never source configuration or state.
 source "$(dirname -- "${BASH_SOURCE[0]}")/nbd-resource.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/nbd-observer.sh"
 
 save_file() {
     local path=$1 temporary
@@ -266,6 +267,8 @@ request() {
         if [[ $session == "$current" && ${state[client]} == "$client" ]] &&
             reservation_unstarted && [[ ${state[native]} == - ]] && reservation_owner_matches &&
             protection_matches && [[ ${ps[protection]} == held ]] && (( now < state[deadline] )); then
+            tick
+            if (( now >= state[deadline] )); then expire; respond rejected admission_timeout; return; fi
             respond admitted
         elif exists "$directory/$session.state"; then
             respond rejected session_used
@@ -309,8 +312,11 @@ request() {
         heartbeat)
             case ${state[phase]} in
                 active)
-                    # R01 has no observer writer; retain the legacy read-only reply.
-                    respond active ;;
+                    # Reply first; observation is optional and outside core R.
+                    respond active
+                    local observed_run=${state[run]}
+                    unlock_resource
+                    (observer_sample heartbeat "$session" "$observed_run") || log "event=observer_sample_deferred" ;;
                 closing|ready) respond closing ;;
                 blocked) respond failed "${state[reason]}" ;;
                 *) respond rejected "${state[phase]}" ;;
@@ -506,7 +512,7 @@ usage() {
     printf '%s\n' 'usage: nbd-server add PORT --image PATH --export NAME --mode managed|native' \
         '       nbd-server modify PORT [--image PATH] [--export NAME] [--mode managed|native]' \
         '       nbd-server remove|publish|unpublish|show|check PORT' \
-        '       nbd-server list | initialize | request | scan | export PORT | finish PORT | unlock PORT SESSION'
+        '       nbd-server list | initialize | request | scan | observer-scan | export PORT | finish PORT | unlock PORT SESSION'
 }
 
 case ${1:-} in
@@ -515,7 +521,7 @@ case ${1:-} in
 esac
 [[ $EUID == 0 ]] || die "root_required"
 case ${1:-} in
-    request|scan|initialize|list) (( $# == 1 )) || die "invalid_arguments";;
+    request|scan|observer-scan|initialize|list) (( $# == 1 )) || die "invalid_arguments";;
     add|modify) (( $# >= 4 )) || die "invalid_arguments"; valid_port "$2" || die "invalid_port";;
     remove|publish|unpublish|show|check|export|finish) (( $# == 2 )) || die "invalid_arguments"; valid_port "$2" || die "invalid_port";;
     unlock) (( $# == 3 )) || die "invalid_arguments"; valid_port "$2" && valid_id "$3" || die "invalid_target";;
@@ -525,6 +531,7 @@ action=$1
 case $action in
     request) request ;;
     scan) scan ;;
+    observer-scan) observer_scan ;;
     initialize) initialize ;;
     list) list_resources ;;
     *)
