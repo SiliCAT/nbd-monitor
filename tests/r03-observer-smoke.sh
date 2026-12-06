@@ -44,8 +44,15 @@ ino=$(get ino "$d/publication")
 # Set active fixture acquired more than 30s ago. No product clock changes.
 read -r up _ < /proc/uptime
 now=$((10#${up%.*} * 100 + 10#${up#*.}))
+# A fresh CI VM may have booted less than 31s ago. Wait only in the
+# fixture, never shorten the product's original observation threshold.
+if (( now < 3100 )); then
+    sleep "$(((3100 - now + 99) / 100))"
+    read -r up _ < /proc/uptime
+    now=$((10#${up%.*} * 100 + 10#${up#*.}))
+fi
 start=$((now-3100))
-(( start >= 0 )) || { echo 'runner uptime too short'; exit 1; }
+(( start >= 0 )) || exit 1
 sed -i "3c$run" "$d/$sid.state"
 sed -i '4c123' "$d/$sid.state"
 sed -i '5c456' "$d/$sid.state"
