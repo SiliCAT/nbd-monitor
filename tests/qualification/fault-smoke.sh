@@ -37,6 +37,7 @@ set -euo pipefail
 case $FAULT_KIND in
     file) [[ ${!#} != "$FAULT_PARENT"/.nbd.* ]] || { echo 'INJECT sync file' >&2; exit 1; } ;;
     dir) [[ ${!#} != "$FAULT_PARENT" ]] || { echo 'INJECT sync dir' >&2; exit 1; } ;;
+    removed_dir) if [[ ${!#} == "$FAULT_PARENT" && ! -e "$FAULT_PARENT/10921.state" ]]; then echo 'INJECT sync dir after retirement' >&2; exit 1; fi ;;
 esac
 exec "$REAL_SYNC" "$@"
 SYNC
@@ -78,7 +79,7 @@ case_add_dir() {
 }
 case_remove_dir() {
     add
-    fault dir "$NBD_SERVER_PERSISTENT" "$srv" remove 10921
+    fault removed_dir "$NBD_SERVER_PERSISTENT" "$srv" remove 10921
     [[ ! -e $p && -e $d/ownership ]]
     reject add
     reject "$srv" publish 10921
