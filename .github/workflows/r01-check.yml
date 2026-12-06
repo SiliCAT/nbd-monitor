@@ -18,7 +18,7 @@ jobs:
           bash -n server/usr/local/libexec/nbd-resource.sh
           bash -n client/usr/local/libexec/nbd-monitor
           bash -n tests/r01-smoke.sh
-          python3 -m py_compile server/usr/local/libexec/nbd-state-io
+          test ! -e server/usr/local/libexec/nbd-state-io
           test "$(cat VERSION)" = 0.1.0
           test "$(server/usr/local/libexec/nbd-server --version)" = 'nbd-server 0.1.0'
           test "$(client/usr/local/libexec/nbd-monitor --version)" = 'nbd-monitor 0.1.0'

@@ -418,7 +418,6 @@ export_run() {
     [[ ${LISTEN_PID:-} == "$$" && ${LISTEN_FDS:-} == 1 ]] || die "missing_activation_socket"
     require_epoch
     lock_resource
-    "$io" listener "$port" || die "activation_socket_unconfirmed"
     unit_view "nbd-export@$port.service" && [[ $unit_invocation == "$INVOCATION_ID" && $unit_main == "$$" ]] || die "activation_identity_unconfirmed"
     load_current
     tick

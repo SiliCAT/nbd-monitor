@@ -3,7 +3,6 @@
 # All authorization mutations use R; management takes G before R.
 persistent=${NBD_SERVER_PERSISTENT:-/var/lib/nbd-server/resources}
 systemctl=${NBD_SERVER_SYSTEMCTL:-/usr/bin/systemctl}
-io=$(dirname -- "${BASH_SOURCE[0]}")/nbd-state-io
 declare -A ids=() modes=() ps=() pub=() own=() runrec=() epochrec=()
 readonly pkeys=(schema port resource_id publish protection protect_boot protect_epoch protect_publication protect_session protect_image protect_dev protect_ino protect_reason receipt_kind receipt_boot receipt_epoch receipt_publication receipt_session receipt_run)
 readonly ukeys=(schema port resource_id boot epoch publication mode image export dev ino gate)
@@ -51,10 +50,35 @@ record_save() {
     payload=$(record_lines "$target" "$@") || return 1
     save_file "$path" "$payload"
 }
+# Durable replacements use GNU sync FILE (fsync), not sync -f (syncfs).
+# The caller owns the appropriate locks and a trusted persistent directory.
+durable_replace() {
+    local path=$1 payload=$2 parent temporary
+    parent=$(dirname -- "$path") || return 1
+    [[ -d $parent && ! -L $parent && $(stat -c %u -- "$parent") == 0 ]] || return 1
+    if exists "$path"; then
+        [[ -f $path && ! -L $path && $(stat -c %u -- "$path") == 0 ]] || return 1
+    fi
+    temporary=$(mktemp -- "$parent/.nbd.XXXXXXXX") || return 1
+    if ! printf '%s\n' "$payload" > "$temporary" ||
+        ! sync -- "$temporary" || ! mv -fT -- "$temporary" "$path"; then
+        rm -f -- "$temporary"
+        return 1
+    fi
+    # If the rename is visible but this fails, do not report success or
+    # assume that rolling it back would be safe.
+    sync -- "$parent"
+}
+durable_remove() {
+    local path=$1 parent
+    parent=$(dirname -- "$path") || return 1
+    safe_dir "$parent" && safe_file "$path" || return 1
+    rm -- "$path" && sync -- "$parent"
+}
 persist_save() {
     local payload
     payload=$(record_lines ps "${pkeys[@]}") || return 1
-    printf '%s\n' "$payload" | "$io" replace "$persistent/$port.state"
+    durable_replace "$persistent/$port.state" "$payload"
 }
 kernel_boot() { read -r kernel_id < /proc/sys/kernel/random/boot_id; kernel_id=${kernel_id//-/}; valid_id "$kernel_id"; }
 load_epoch() {
@@ -121,13 +145,14 @@ load_config() {
     done
 }
 write_config() {
-    local p
-    {
-        printf '# Managed by nbd-server add/modify/remove. Do not edit live definitions.\n'
+    local p payload
+    payload=$(
+        printf '# Managed by nbd-server add/modify/remove. Do not edit live definitions.\n' || exit 1
         for p in "${!ids[@]}"; do
-            printf '\n[%s]\nresource_id = %s\nimage = %s\nexport = %s\nmode = %s\n' "$p" "${ids[$p]}" "${images[$p]}" "${exports[$p]}" "${modes[$p]}"
+            printf '\n[%s]\nresource_id = %s\nimage = %s\nexport = %s\nmode = %s\n' "$p" "${ids[$p]}" "${images[$p]}" "${exports[$p]}" "${modes[$p]}" || exit 1
         done
-    } | "$io" replace "$config"
+    ) || return 1
+    durable_replace "$config" "$payload"
 }
 image_identity() {
     [[ -f $1 ]] || return 1
@@ -325,7 +350,7 @@ manage_definition() {
             lock_resource; check_static
             unset 'ids[$port]' 'images[$port]' 'exports[$port]' 'modes[$port]'
             write_config || die "registry_commit_failed"
-            "$io" remove "$persistent/$port.state" || die "persistent_retire_failed"
+            durable_remove "$persistent/$port.state" || die "persistent_retire_failed"
             rm -f -- "$directory/ownership" "$directory/current" || die "runtime_retire_failed" ;;
     esac
     log "event=$action"
@@ -343,7 +368,7 @@ publish_locked() {
         ! exists "$directory/transition" && service_quiet && socket_down || die "not_publishable"
     load_current; available_current || die "unfinished_lifecycle"
     check_candidate "${images[$port]}" "${exports[$port]}" "${modes[$port]}"
-    "$io" sync "$config" && "$io" sync "$(dirname -- "$config")" || die "registry_sync_failed"
+    sync -- "$config" && sync -- "$(dirname -- "$config")" || die "registry_sync_failed"
     uuid || die "uuid_failed"
     pub=([schema]=1 [port]="$port" [resource_id]="${ids[$port]}" [boot]="$boot" [epoch]="$epoch" [publication]="$generated" [mode]="${modes[$port]}" [image]="${images[$port]}" [export]="${exports[$port]}" [dev]="$image_dev" [ino]="$image_ino" [gate]=closed)
     publication_save
@@ -406,7 +431,7 @@ initialize() {
     if ! exists "$persistent"; then
         (( ${#ids[@]} == 0 )) || die "persistent_directory_missing"
         make_dir "$(dirname -- "$persistent")" && make_dir "$persistent" || die "persistent_directory_failed"
-        "$io" sync "$persistent" && "$io" sync "$(dirname -- "$persistent")" && "$io" sync "$(dirname -- "$(dirname -- "$persistent")")" || die "persistent_directory_sync_failed"
+        sync -- "$persistent" && sync -- "$(dirname -- "$persistent")" && sync -- "$(dirname -- "$(dirname -- "$persistent")")" || die "persistent_directory_sync_failed"
     fi
     safe_dir "$persistent" || die "unsafe_persistent"
     kernel_boot && uuid || die "epoch_create_failed"
@@ -465,7 +490,7 @@ clear_current() {
     if [[ ${ps[protection]} == clear ]]; then
         [[ ${ps[receipt_kind]} == "$kind" && ${ps[receipt_boot]} == "${state[boot]}" && ${ps[receipt_epoch]} == "${state[epoch]}" &&
            ${ps[receipt_publication]} == "${state[publication]}" && ${ps[receipt_session]} == "${state[session]}" && ${ps[receipt_run]} == "${state[run]}" ]] || die "clear_receipt_mismatch"
-        "$io" sync "$persistent/$port.state" && "$io" sync "$persistent" || die "clear_sync_failed"
+        sync -- "$persistent/$port.state" && sync -- "$persistent" || die "clear_sync_failed"
     else
         [[ ${ps[protection]} == held ]] && protection_matches || die "clear_protection_mismatch"
         ps[protection]=clear ps[receipt_kind]=$kind ps[receipt_boot]=${state[boot]} ps[receipt_epoch]=${state[epoch]}
@@ -499,14 +524,29 @@ load_native_record() {
         valid_image_path "${runrec[image]}" && valid_number "${runrec[dev]}" && [[ ${runrec[ino]} =~ ^[0-9]+$ && ( ${runrec[released]} == yes || ${runrec[released]} == no ) ]] &&
         { if [[ ${runrec[mode]} == managed ]]; then valid_id "${runrec[session]}"; else [[ ${runrec[session]} == - ]]; fi; }
 }
+# Trust the controlled systemd service/foreground exec QEMU boundary.
+# R01 releases only the normal path; uncertain/abnormal exits retain ownership.
+native_release_confirmed() {
+    [[ ${runrec[result]} == success && ${runrec[code]} == exited && ${runrec[status]} == 0 ]] || return 1
+    unit_view "nbd-export@$port.service" &&
+        [[ $unit_invocation == "${runrec[invocation]}" && $unit_active == deactivating &&
+           $unit_sub == stop-post && $unit_main == 0 && $unit_control == "$" ]] || return 1
+    local pid=${runrec[pid]}
+    # Confirm the original PID/start identity is gone, not just the PID number.
+    [[ -r /proc/self/stat ]] || return 1
+    if read_process "$pid" 2>/dev/null; then
+        [[ $process_start != "${runrec[start]}" || $process_state == Z || $process_state == X ]]
+    else
+        [[ ! -e /proc/$pid ]]
+    fi
+}
 save_native_exit() {
     local k
     [[ ${runrec[result]} == - ]] || return 1
     runrec[result]=${SERVICE_RESULT:-unknown} runrec[code]=${EXIT_CODE:-unknown} runrec[status]=${EXIT_STATUS:-unknown}
     for k in result code status; do valid_code "${runrec[$k]}" || runrec[$k]=unknown; done
     runrec[ended]=$now
-    if unit_view "nbd-export@$port.service" && [[ $unit_invocation == "${runrec[invocation]}" && $unit_active == deactivating ]] &&
-        "$io" release "${runrec[pid]}" "${runrec[start]}" "$port"; then runrec[released]=yes; fi
+    if native_release_confirmed; then runrec[released]=yes; fi
     record_save "$directory/runs/${runrec[invocation]}.state" runrec "${rkeys[@]}" || die "native_exit_save_failed"
     log "event=native_finish mode=${runrec[mode]} invocation=${runrec[invocation]} result=${runrec[result]} code=${runrec[code]} status=${runrec[status]} released=${runrec[released]}"
     if load_owner && [[ ${own[kind]} == occupied && ${own[resource_id]} == "${runrec[resource_id]}" && ${own[publication]} == "${runrec[publication]}" &&

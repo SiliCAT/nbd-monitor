@@ -51,6 +51,30 @@ pstate=$NBD_SERVER_PERSISTENT/10920.state
 before=$(sha256sum "$pstate")
 "$srv" modify 10920 --export TEST2
 [[ $before == "$(sha256sum "$pstate")" ]]
+# Isolated sync failure seam: test pre-rename and post-rename error return.
+# No product hook and no actual power failure. Forward all other syncs.
+real_sync=$(command -v sync)
+mkdir -m 700 "$tmp/bin"
+cat > "$tmp/bin/sync" <<'MOCK_SYNC'
+#!/bin/bash
+set -euo pipefail
+case ${MOCK_SYNC_FAIL:-} in
+    file) [[ ${!#} != */.nbd.* ]] || exit 1 ;;
+    dir) [[ ${!#} != "$MOCK_SYNC_DIR" ]] || exit 1 ;;
+esac
+exec "$REAL_SYNC" "$@"
+MOCK_SYNC
+chmod 700 "$tmp/bin/sync"
+before_config=$(sha256sum "$NBD_SERVER_CONFIG")
+expect_fail env PATH="$tmp/bin:$PATH" REAL_SYNC="$real_sync" MOCK_SYNC_FAIL=file "$srv" modify 10920 --export FAIL
+[[ $before_config == "$(sha256sum "$NBD_SERVER_CONFIG")" ]]
+expect_fail env PATH="$tmp/bin:$PATH" REAL_SYNC="$real_sync" MOCK_SYNC_FAIL=dir MOCK_SYNC_DIR="$tmp" "$srv" modify 10920 --export DIRFAIL
+# Rename may be visible even when directory sync fails. Restore the desired
+# definition by a legitimate, successful Modify; no fake rollback.
+grep -qx 'export = DIRFAIL' "$NBD_SERVER_CONFIG"
+"$srv" modify 10920 --export TEST2
+[[ $before == "$(sha256sum "$pstate")" ]]
+echo 'PASS durable file sync failure and directory sync failure do not report success'
 expect_fail "$srv" add 10921 --image "$tmp/image1" --export DUP --mode native
 "$srv" publish 10920
 "$srv" show 10920 | grep -q 'status=available'
