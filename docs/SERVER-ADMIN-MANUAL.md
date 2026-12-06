@@ -204,14 +204,17 @@ request、export、finish、initialize、scan、observer-scan 为内部 systemd 
 
 必须在未发布、Clear、Idle、无活动轮次的合法静态窗口安排观察。观察文件不是 nbd-server add/modify 的字段；管理员按实际 Resource ID 配置。以下为全新观察安排的示例：
 
-    sudo install -d -o root -g root -m 0700 /etc/nbd-observer.d
-    for port in 11031 11032; do
-        rid=$(N show "$port" | sed -n 's/.*resource_id=\([a-f0-9]\{32\}\) .*/\1/p')
-        [[ $rid =~ ^[a-f0-9]{32}$ ]] || { echo "Invalid Resource ID"; break; }
-        printf 'Port %s, Resource ID %s\n' "$port" "$rid"
-    done
+若 11031 已经 Publish，请先在用户正常结束后执行以下命令，并确认静态窗口。首次创建观察目录会改变其他未配置 Managed 资源的默认观察状态，因此在创建目录之前，必须确认本服务端所有 Managed 资源均已进入合法静态窗口，并为其逐一准备明确的 yes/no 安排。下例假设只有 11031 与 11032 两个 Managed 资源。
 
-若 11031 已经 Publish，请先在用户正常结束后 N unpublish 11031，确认静态窗口，再创建其配置。不要在线修改观察预期；在尚未安排任何资源时优先把所有 Managed 资源的 yes/no 配齐再 Publish。以下函数仅新建文件，若文件已存在则停止，由管理员在合法静态窗口审核修改。
+    N unpublish 11031
+    N show 11031
+    N show 11032
+
+确认上述检查通过且没有其他活动 Managed 资源后，再创建观察目录（若已存在，先核验其属主与权限，不盲目修改）：
+
+    sudo install -d -o root -g root -m 0700 /etc/nbd-observer.d
+
+以下函数仅新建文件，若文件已存在则停止，由管理员在合法静态窗口审核修改。
 
     arrange_observer() {
         local port=$1 observe=$2 view rid
