@@ -355,13 +355,13 @@ native_acquire = equivalent_new_use_checks && native_mode && valid_native_activa
 
 上述 `no_unresolved_transition` 表示没有未解决的合法业务交接/提交不确定性，并不要求存在独立 transition 文件。`available` 查询只能表达所核验快照的条件；不要求查询实际打开镜像，不能保证下一次连接成功。授权入口必须重新核验。`Idle` 和 `Clear` 是相互独立的事实；`Idle + Held/Blocked` 不可取得；`Occupied + Clear` 对 Native 合法，对 Managed 不合法（待审核）；`Reserved + Held` 对 Managed 合法，但匹配预约才能取得。Native 没有 L3，不得因此默认当前归属为空。任何关键未知使对应谓词为假；不以 `/run` 中没有文件认定未发布/Idle。
 
-### K-P-06 · Unlock、旧 Boot 及审核凭证（J04、A07）
+### K-P-06 · Unlock、旧 Boot / Runtime Epoch 及审核凭证（J04、A07）
 
 依据：C-B04-05、C-B04-06、C-B04-07、C-B05-13、C-B06-04、C-B06-05。
 
-同 Boot 保留 `unlock PORT SESSION` 的原入口，扩展前置检查到资源 ID、原生身份、持久 owner、状态及队列/激活；必须显式人工审核客户端卸载/设备、镜像、外部写入安全条件。既有 failed/reason 不得改写为 normal。先保存原轮合法解除依据及 L3 释放记录，再可靠 Clear 并完成交接，失败保留保护或技术阻断。`phase=released` 不单独证明可用。
+同 Boot 且同 Runtime Epoch 保留 `unlock PORT SESSION` 的原入口，扩展前置检查到资源 ID、原生身份、持久 owner、状态及队列/激活；必须显式人工审核客户端卸载/设备、镜像、外部写入安全条件。既有 failed/reason 不得改写为 normal。先保存原轮合法解除依据及 L3 释放记录，再可靠 Clear 并完成交接，失败保留保护或技术阻断。`phase=released` 不单独证明可用。保持合法 Publication ID、Gate、Socket 和持久 publish；不为解除保护而关门、退役发布或要求重新 Publish。必要的技术阻断仍由保护交接及既有取得谓词维持，未完成可靠交接不得授权新轮；队列/激活等无法可信审核则拒绝，不擅自停止服务。
 
-跨 Boot 沿用 Unlock 业务，简化候选 CLI 为 `unlock PORT SESSION --legacy`（参数待审核）。管理员须先核对 Status/Diagnostic 展示的 resource_id、原 boot/epoch、Session 和保护对象，并显式确认遗留保护审核；入口在 R 内从可信持久记录重新核验这些身份，要求确属指定旧轮次。不自动选择“最近失败”，不凭 Port 单独解除。具体是否还须在命令中传入旧 epoch/resource_id 作为精确确认参数，由实施审核决定，不额外建立恢复命令。必须用可信持久保护作为权威起点，当前登记关联及受保护镜像可明确核验；若定义遗失/不匹配或状态损坏则不走普通解锁。旧 Held 也需明确审核，不补造旧 blocked/failed。操作者记录审核依据（当前 UID、指定身份、原保护类别、外部客户端/镜像安全确认及必要证据位置），以受控本地记录及结构化日志保存；仅日志可丢失，不能代替持久 Clear 凭据。使用最小人工审核记录（操作者、明确确认及必要证据引用）；不恢复旧 Session，不建立证据摘要库或持久历史数据库。没有可信审核依据时拒绝。Clear 后保持 `publish` 原值、gate closed，不自动 Publish。另行 Publish 或 Unpublish 审核后才可使用或静态修改。
+跨 Boot 或跨 Runtime Epoch 沿用 Unlock 业务，简化候选 CLI 为 `unlock PORT SESSION --legacy`（参数待审核）。管理员须先核对 Status/Diagnostic 展示的 resource_id、原 boot/epoch、Session 和保护对象，并显式确认遗留保护审核；入口在 R 内从可信持久记录重新核验这些身份，要求确属指定旧轮次。不自动选择“最近失败”，不凭 Port 单独解除。具体是否还须在命令中传入旧 epoch/resource_id 作为精确确认参数，由实施审核决定，不额外建立恢复命令。必须用可信持久保护作为权威起点，当前登记关联及受保护镜像可明确核验；若定义遗失/不匹配或状态损坏则不走普通解锁。旧 Held 也需明确审核，不补造旧 blocked/failed。操作者记录审核依据（当前 UID、指定身份、原保护类别、外部客户端/镜像安全确认及必要证据位置），以受控本地记录及结构化日志保存；仅日志可丢失，不能代替持久 Clear 凭据。使用最小人工审核记录（操作者、明确确认及必要证据引用）；不恢复旧 Session，不建立证据摘要库或持久历史数据库。没有可信审核依据时拒绝。Clear 后保持 `publish` 原值及当前实际发布状态，不自动 Publish。当前合法实际发布存在且全部取得条件成立，直接恢复既有可用资格；当前未建立实际发布则保持未发布，若需要投入使用再由 B02 Publish。静态修改仍须合法 Unpublish 及完整静态窗口。此后真正新运行环境的 Initialize 遵循 C-B02-01、D03 及 K-P-03：可信 Yes 与可靠 Clear 且其余条件成立可重建发布，No 不开放；不为 Unlock 新增跨重启关闭字段。持久解除或其他关键事实不可信时仍拒绝。
 
 ## 5. Publication Record、原生入口和 Initialize（A04、A05、A09、A11）
 
