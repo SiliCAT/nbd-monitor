@@ -1,0 +1,26 @@
+name: R01 isolated code checks
+on:
+  push:
+    branches:
+      - iteration/v0.1.0
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  code:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax and version
+        run: |
+          bash -n server/usr/local/libexec/nbd-server
+          bash -n server/usr/local/libexec/nbd-resource.sh
+          bash -n client/usr/local/libexec/nbd-monitor
+          bash -n tests/r01-smoke.sh
+          python3 -m py_compile server/usr/local/libexec/nbd-state-io
+          test "$(cat VERSION)" = 0.1.0
+          test "$(server/usr/local/libexec/nbd-server --version)" = 'nbd-server 0.1.0'
+          test "$(client/usr/local/libexec/nbd-monitor --version)" = 'nbd-monitor 0.1.0'
+      - name: Deterministic isolated resource checks
+        run: sudo bash tests/r01-smoke.sh

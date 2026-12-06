@@ -87,9 +87,10 @@ load_context() {
     [[ -r $directory/context ]] || return 1
     mapfile -t lines < "$directory/context"
     (( ${#lines[@]} == 6 )) || return 1
-    owner=${lines[0]} native_id=${lines[1]} session=${lines[2]}
+    schema=${lines[0]} native_id=${lines[1]} session=${lines[2]}
     host=${lines[3]} port=${lines[4]} admission=${lines[5]}
-    valid_id "$owner" && valid_id "$native_id" && valid_id "$session" &&
+    [[ $schema == 1 && ( $admission == pending || $admission == admitted ) ]] &&
+        valid_id "$native_id" && valid_id "$session" &&
         [[ $host =~ ^[a-zA-Z0-9_.-]{1,253}$ ]] && valid_port "$port"
 }
 
@@ -229,16 +230,14 @@ new_session() {
 }
 
 admit() {
-    local owner attempts=1
-    read -r owner < "$directory/monitor" || die "monitor_not_ready"
-    valid_id "$owner" || die "invalid_monitor_invocation"
+    local attempts=1
     check_config
     load_nbdtab
     device_status
     [[ $observed_device == disconnected ]] || die "device_not_confirmed_free"
     if (load_context && [[ $native_id == "$INVOCATION_ID" ]]); then die "invocation_already_attempted"; fi
     new_session
-    save_local context "$owner" "$INVOCATION_ID" "$session" "$host" "$port" pending
+    save_local context 1 "$INVOCATION_ID" "$session" "$host" "$port" pending
     # ExecStartPre is bounded by the existing systemd TimeoutStartSec.
     # Retry only unconfirmed transport; never renew or replace this Session.
     while ! control "$request_window" admit "$export_name" "$client_id"; do
@@ -260,7 +259,7 @@ admit() {
         fi
         die "admission_denied=$reply_reason"
     fi
-    save_local context "$owner" "$INVOCATION_ID" "$session" "$host" "$port" admitted
+    save_local context 1 "$INVOCATION_ID" "$session" "$host" "$port" admitted
     if (( attempts > 1 )); then
         log "event=admit_retry_recovered attempts=$attempts"
     fi
@@ -281,60 +280,10 @@ observe_stop() {
     log "event=native_stop native_invocation=$native_id native=$native code=$native_code status=$native_status device=$observed_device query_cs=$native_query_cs"
 }
 
-heartbeat_allowed() {
-    load_context && [[ $owner == "$INVOCATION_ID" && $admission == admitted ]] &&
-        marker online && ! marker stopping && ! marker closing
-}
-
 run() {
-    local next_heartbeat=0 last_native='' run_id='' bound=no failures=0 last_error='' detail
-    save_local monitor "$INVOCATION_ID"
-    "$notify" --ready
-    while :; do
-        if heartbeat_allowed; then
-            if [[ $last_native != "$native_id" ]]; then
-                next_heartbeat=0 last_native=$native_id run_id= bound=no failures=0 last_error=
-            fi
-            tick
-            if (( now >= next_heartbeat )); then
-                next_heartbeat=$((now + heartbeat_interval))
-                detail=-
-                if ! control "$request_window" heartbeat; then
-                    detail="$control_class:$control_fault"
-                elif [[ $reply == failed || $reply == rejected ]]; then
-                    detail="$reply:$reply_reason"
-                elif [[ ( $reply != active && $reply != closing ) || $reply_reason != - ]] ||
-                    ! valid_id "$reply_run"; then
-                    detail=invalid_reply
-                elif [[ -n $run_id && $run_id != "$reply_run" ]]; then
-                    detail=run_mismatch
-                else
-                    run_id=$reply_run
-                    # A single atomic, optional identity snapshot. Never replace a known Run.
-                    # A response arriving after stopping is not needed by finalize.
-                    if [[ $bound == no ]] && ! marker stopping && ! marker closing; then
-                        if save_local binding "$native_id" "$run_id"; then
-                            bound=yes
-                            log "event=heartbeat_bound run=$run_id"
-                        else
-                            log "event=heartbeat_observation_error reason=binding_save_failed run=$run_id"
-                        fi
-                    fi
-                fi
-                if [[ $detail != - ]]; then
-                    (( failures += 1 ))
-                    if [[ $detail != "$last_error" ]]; then
-                        log "event=heartbeat_degraded detail=$detail failures=$failures run=${run_id:--}"
-                    fi
-                    last_error=$detail
-                elif (( failures > 0 )); then
-                    log "event=heartbeat_recovered failures=$failures run=$run_id"
-                    failures=0 last_error=
-                fi
-            fi
-        fi
-        sleep 1
-    done
+    # R03: observer is an independent optional attachment. It is not
+    # needed for any R01 core entry or for a client to complete Close.
+    die "observer_deferred_r01"
 }
 
 record_final() {
@@ -497,7 +446,7 @@ report() {
 usage() { printf '%s\n' 'usage: nbd-monitor run|admit|observe-start|finalize|report DEVICE'; }
 
 case ${1:-} in
-    --version) printf '%s\n' 'nbd-monitor 0.0.9'; exit ;;
+    --version) printf '%s\n' 'nbd-monitor 0.1.0'; exit ;;
     --help|-h) usage; exit ;;
     run|admit|observe-start|finalize|report)
         (( $# == 2 )) || die "invalid_arguments"

@@ -1,0 +1,20 @@
+[Unit]
+Description=Initialize NBD resource publication for this runtime environment
+After=local-fs.target network.target
+RequiresMountsFor=/var/lib/nbd-server
+Wants=nbd-control.socket nbd-scan.timer
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/local/libexec/nbd-server initialize
+RemainAfterExit=yes
+RuntimeDirectory=nbd-server
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=180s
+
+[Install]
+WantedBy=multi-user.target

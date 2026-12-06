@@ -1,5 +1,13 @@
 # nbd-monitor
 
+**开发分支 iteration/v0.1.0 — R01 实验代码；未实机验收，不用于生产。**
+
+本分支目标版本 `0.1.0`。新架构、实施计划及本轮实验入口见 [实施路线](docs/IMPLEMENTATION-AND-VALIDATION.md)、[R01 实验部署](docs/R01-EXPERIMENTAL-DEPLOYMENT.md)。原 v0.0.9 说明保留作历史基线，不适用于本分支的持久状态、发布、解锁及 Observer 部署。
+
+---
+
+## v0.0.9 历史基线（以下为原说明）
+
 **v0.0.9 — 时间体系收敛（候选版，待实机验收）**
 
 使用 Bash、systemd、Debian nbd-client 和 qemu-nbd，记录每个 NBD Run 的退出事实。一次正常退出需要同一 Run 的原生 detach 成功、本地设备确认解除、QEMU 正常退出并释放导出，以及在截止前完成并保存双端确认。实际 Run 未满足上述条件则保守失败，保留原因和已有证据；尚未形成 Run 的预约失效独立记录，不计入 Run 退出失败。

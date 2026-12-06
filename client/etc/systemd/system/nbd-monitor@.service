@@ -3,7 +3,6 @@
 Description=Client-side NBD session monitor for %i (experimental)
 Wants=network-online.target
 After=network.target network-online.target
-Before=nbd@%i.service
 PartOf=nbd@%i.service
 DefaultDependencies=no
 Before=shutdown.target

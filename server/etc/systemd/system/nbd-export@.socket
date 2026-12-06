@@ -11,5 +11,4 @@ KeepAliveIntervalSec=15s
 KeepAliveProbes=6
 Service=nbd-export@%i.service
 
-[Install]
-WantedBy=sockets.target
+# Started only by nbd-server publish/initialize; not individually enabled.
