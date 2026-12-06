@@ -107,12 +107,17 @@ lock_resource() {
     directory=$runtime/port-$port
     safe_dir "$directory" && safe_file "$directory/lock" || die "resource_not_initialized"
     exec {resource_fd}<"$directory/lock"
+    local rc=0
     case ${1:-write} in
-        read) flock -s "$resource_fd" ;;
-        snapshot) flock -sn "$resource_fd" ;;
-        scan) flock -xn "$resource_fd" ;;
-        *) flock -x "$resource_fd" ;;
-    esac || die "resource_lock_failed"
+        read) flock -s "$resource_fd" || die "resource_lock_failed" ;;
+        snapshot|scan)
+            # A busy R is an expected nonblocking skip, not a broken lock.
+            if [[ $1 == snapshot ]]; then flock -sn -E 75 "$resource_fd" || rc=$?
+            else flock -xn -E 75 "$resource_fd" || rc=$?; fi
+            if (( rc == 75 )); then unlock_resource; return 75; fi
+            (( rc == 0 )) || die "resource_lock_failed" ;;
+        *) flock -x "$resource_fd" || die "resource_lock_failed" ;;
+    esac
 }
 unlock_resource() { exec {resource_fd}>&-; }
 

@@ -61,7 +61,7 @@ observer_log() {
 # H is nonblocking and is never acquired with R held.
 observer_sample() {
     local source=$1 wanted_session=${2:-} wanted_run=${3:-} hfd
-    lock_resource snapshot
+    lock_resource snapshot || return "$?"
     load_current
     if [[ -z $current || ${state[phase]} != active ]]; then return 0; fi
     if [[ $source == heartbeat && ( $current != "$wanted_session" || ${state[run]} != "$wanted_run" ) ]]; then return 0; fi
@@ -76,7 +76,10 @@ observer_sample() {
     fi
     safe_file "$observation_path.lock" || return 1
     exec {hfd}<"$observation_path.lock"
-    flock -xn "$hfd" || return 0
+    local rc=0
+    flock -xn -E 75 "$hfd" || rc=$?
+    if (( rc == 75 )); then return 0; fi
+    if (( rc != 0 )); then observer_log observer_error "reason=lock_failed rc=$rc"; return 1; fi
     tick
     (( now >= observation_start )) || return 1
     if exists "$observation_path"; then
@@ -132,7 +135,7 @@ observer_scan() {
         [[ -d $path ]] || continue
         port=${path##*/}; port=${port#port-}
         valid_port "$port" || continue
-        (observer_sample scan) || log "event=observer_sample_deferred"
+        (observer_sample scan) || { local rc=$?; if (( rc != 75 )); then log "event=observer_sample_deferred rc=$rc"; fi; }
     done
     return 0
 }

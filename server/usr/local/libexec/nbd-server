@@ -316,7 +316,8 @@ request() {
                     respond active
                     local observed_run=${state[run]}
                     unlock_resource
-                    (observer_sample heartbeat "$session" "$observed_run") || log "event=observer_sample_deferred" ;;
+                    (observer_sample heartbeat "$session" "$observed_run") ||
+                        { local rc=$?; if (( rc != 75 )); then log "event=observer_sample_deferred rc=$rc"; fi; } ;;
                 closing|ready) respond closing ;;
                 blocked) respond failed "${state[reason]}" ;;
                 *) respond rejected "${state[phase]}" ;;
@@ -499,11 +500,11 @@ scan() {
         port=${path##*/}; port=${port#port-}
         valid_port "$port" || continue
         (
-            lock_resource scan
+            lock_resource scan || exit "$?"
             load_current
             tick
             expire
-        ) || log "event=scan_resource_deferred"
+        ) || { local rc=$?; if (( rc != 75 )); then log "event=scan_resource_deferred rc=$rc"; fi; }
     done
     return 0
 }

@@ -104,6 +104,22 @@ grep -q 'event=heartbeat_recovered .*last_source=export' "$tmp/recovery"
 "$srv" show 10921 | grep -q 'observation=healthy'
 [[ $before == "$(core_hash)" ]]
 echo 'PASS explicit expectation, first gap, no duplicate gap, recovery, unchanged core'
+# A real nonblocking R conflict skips both scan branches without false errors.
+exec 8<"$d/lock"
+flock -x 8
+timeout 2s "$srv" scan 2>"$tmp/r-busy-core"
+timeout 2s "$srv" observer-scan 2>"$tmp/r-busy-observer"
+flock -u 8
+[[ ! -s $tmp/r-busy-core && ! -s $tmp/r-busy-observer ]]
+[[ $before == "$(core_hash)" ]]
+# Actual invalid lock remains an error, not a silently ignored busy lock.
+mv -- "$d/lock" "$d/lock.saved"
+"$srv" scan 2>"$tmp/r-invalid-core"
+"$srv" observer-scan 2>"$tmp/r-invalid-observer"
+mv -- "$d/lock.saved" "$d/lock"
+grep -q resource_not_initialized "$tmp/r-invalid-core"
+grep -q resource_not_initialized "$tmp/r-invalid-observer"
+echo 'PASS R busy skips quietly; invalid R remains diagnostic'
 obs=( "$NBD_OBSERVER_RUNTIME/"*.state )
 [[ ${#obs[@]} == 1 ]]
 old=$(sha256sum "${obs[0]}")

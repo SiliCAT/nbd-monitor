@@ -1,6 +1,6 @@
 [Unit]
 Description=Optional NBD observation scan
-After=nbd-initialize.service
+After=nbd-initialize.service nbd-scan.service
 ConditionPathExists=/run/nbd-server/boot
 ConditionPathIsDirectory=/etc/nbd-observer.d
 
@@ -14,3 +14,6 @@ TimeoutStartSec=10s
 TimeoutStopSec=1s
 StandardOutput=journal
 StandardError=journal
+# As with Core Scan, keep business diagnostics, not routine unit chatter.
+LogLevelMax=notice
+SyslogLevel=notice
