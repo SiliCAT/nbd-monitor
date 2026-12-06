@@ -1,8 +1,8 @@
 # nbd-monitor
 
-**开发分支 iteration/v0.1.0 — R01 实验代码；未实机验收，不用于生产。**
+**开发分支 iteration/v0.1.0 — R02 代表性主体实机路径通过；M1 尚未完成，不用于生产。**
 
-本分支目标版本 `0.1.0`。新架构、实施计划及本轮实验入口见 [实施路线](docs/IMPLEMENTATION-AND-VALIDATION.md)、[R01 实验部署](docs/R01-EXPERIMENTAL-DEPLOYMENT.md)。原 v0.0.9 说明保留作历史基线，不适用于本分支的持久状态、发布、解锁及 Observer 部署。
+本分支目标版本 `0.1.0`。新架构、实施计划及本轮实验入口见 [实施路线](docs/IMPLEMENTATION-AND-VALIDATION.md)、[R01 实验部署](docs/R01-EXPERIMENTAL-DEPLOYMENT.md)、[R02 实机验收成果](docs/R02-LIVE-VALIDATION-2026-12-06.md)。原 v0.0.9 说明保留作历史基线，不适用于本分支的持久状态、发布、解锁及 Observer 部署。
 
 ---
 
