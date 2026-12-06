@@ -530,7 +530,7 @@ native_release_confirmed() {
     [[ ${runrec[result]} == success && ${runrec[code]} == exited && ${runrec[status]} == 0 ]] || return 1
     unit_view "nbd-export@$port.service" &&
         [[ $unit_invocation == "${runrec[invocation]}" && $unit_active == deactivating &&
-           $unit_sub == stop-post && $unit_main == 0 && $unit_control == "$" ]] || return 1
+           $unit_sub == stop-post && $unit_main == 0 && $unit_control == "$$" ]] || return 1
     local pid=${runrec[pid]}
     # Confirm the original PID/start identity is gone, not just the PID number.
     [[ -r /proc/self/stat ]] || return 1
