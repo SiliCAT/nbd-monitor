@@ -180,3 +180,32 @@ awk '/^cat > .*<<\047SHIM\047$/{on=1;next} /^SHIM$/{on=0;done=1} on{print} END{i
 bash -n "$tmp/p1b-shim"
 [[ ! -e $tmp/REMOTE_CALLED ]]
 echo 'PASS P1-B exact selection and remote timing shim syntax'
+
+# Real descriptor inheritance through the extracted process-local H shim.
+# Only a disposable local lock: no lab transport, product authority or units.
+mkdir "$tmp/pause-test"
+install -m 700 "$tmp/p1b-shim" "$tmp/pause-test/flock"
+touch "$tmp/pause-test/h"
+(
+    exec 8<"$tmp/pause-test/h"
+    env P1B_MODE=observer P1B_H="$tmp/pause-test/h" P1B_TOKEN="$tmp/pause-test" "$tmp/pause-test/flock" -xn -E 75 8
+) > "$tmp/pause-test/log" 2>&1 & pause_job=$!
+for ((i=0;i<50;i++)); do [[ ! -s $tmp/pause-test/ready ]] || break; sleep .1; done
+[[ -s $tmp/pause-test/ready ]] || { touch "$tmp/pause-test/cancel"; wait "$pause_job" || :; exit 1; }
+[[ $(cat "$tmp/pause-test/ready") == "$tmp/pause-test/h" ]]
+/usr/bin/flock -xn "$tmp/pause-test/h" /bin/true
+touch "$tmp/pause-test/release"
+wait "$pause_job"
+grep -q '^P1B_RESUME mode=observer ' "$tmp/pause-test/log"
+rm -- "$tmp/pause-test/ready" "$tmp/pause-test/release"
+(
+    exec 8<"$tmp/pause-test/h"
+    env P1B_MODE=observer P1B_H="$tmp/pause-test/h" P1B_TOKEN="$tmp/pause-test" "$tmp/pause-test/flock" -xn -E 75 8
+) > "$tmp/pause-test/cancel.log" 2>&1 & pause_job=$!
+for ((i=0;i<50;i++)); do [[ ! -s $tmp/pause-test/ready ]] || break; sleep .1; done
+touch "$tmp/pause-test/cancel"
+rc=0; wait "$pause_job" || rc=$?
+[[ $rc == 75 && -s $tmp/pause-test/ready ]]
+! grep -q '^P1B_RESUME ' "$tmp/pause-test/cancel.log"
+[[ ! -e $tmp/REMOTE_CALLED ]]
+echo 'PASS P1-B real H descriptor barrier, delegation and cancel (local fixture)'

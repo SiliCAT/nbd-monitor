@@ -1087,6 +1087,15 @@ p1b_target() {
     [[ $P =~ ^[0-9]+$ && $P -ge 11040 && $P -le 11299 && $P != 11120 && $IMAGE == "$IMG/$CASE-$P.qcow2" ]] || safety 'P1B target mismatch'
     grep -Fxq "$(printf '%s\t%s\t%s' "$P" "$CASE" "$IMAGE")" "$OUT/allocations.tsv" || safety 'P1B outside current allocation'
 }
+p1b_abort() {
+    local rc=0
+    # The token is private to this exact helper. Cancel does not restore Gate
+    # or execute the withheld operation. A closed Gate may remain after abort.
+    S touch "$token/cancel" || touch "$OUT/STOP"
+    wait "$job" || rc=$?
+    if [[ $CASE == Q03-PUBLISH-REVERSE || $rc == 13 ]]; then touch "$OUT/STOP"; fi
+    cat "$OUT/$CASE.paused.log"
+}
 p1b_start() {
     local mode=$1 sid=$2 run=$3 h=$4 pub i
     p1b_target
@@ -1095,7 +1104,7 @@ p1b_start() {
     token=$(S mktemp -d /tmp/M2-p1b.XXXXXXXX)
     [[ $token =~ ^/tmp/M2-p1b\.[a-zA-Z0-9]{8}$ ]] || safety 'P1B token invalid'
     S bash -se -- "$mode" "$P" "$IMAGE" "$token" "$pub" "$sid" "$run" "$h" < "$HERE/lib/p1b-pause.sh" > "$OUT/$CASE.paused.log" 2>&1 & job=$!
-    trap 'if [[ ! -e $OUT/STOP ]]; then S touch "$token/cancel" || touch "$OUT/STOP"; fi; wait "$job" || :; cat "$OUT/$CASE.paused.log"' EXIT
+    trap p1b_abort EXIT
     for ((i=0;i<15;i++)); do
         if S test -f "$token/finished"; then uncertain 'P1B exited before barrier'; fi
         if S test -f "$token/ready"; then break; fi
@@ -1114,7 +1123,10 @@ p1b_resume() {
     cat "$OUT/$CASE.paused.log"
     [[ ! -e $OUT/STOP ]] || safety 'P1B resume transport uncertain'
     finished=$(S cat "$token/finished") || safety 'P1B completion unknown'
-    [[ $rc == 0 && $finished == 0 ]] || uncertain "P1B helper rc=$rc finished=$finished"
+    if [[ $rc != 0 || $finished != 0 ]]; then
+        if [[ $CASE == Q03-PUBLISH-REVERSE || $rc == 13 ]]; then safety "P1B interrupted authority transaction rc=$rc finished=$finished"; fi
+        uncertain "P1B helper rc=$rc finished=$finished"
+    fi
     grep -q '^P1B_RESUME ' "$OUT/$CASE.paused.log" || uncertain 'P1B resume receipt missing'
 }
 case_publish_reverse() {
