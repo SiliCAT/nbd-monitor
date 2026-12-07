@@ -1,6 +1,6 @@
 # R10 — L1 补充边界实验（实施候选）
 
-日期：2026-12-06。基准：产品 M1 c923c60050e419240ae24e6c3dd7ecede2d3fcac；R09 回执、M2 台账与 Unlock v0.3。状态：测试资产候选，待 CI 与实机。七项新用例，不复跑 R07/R09 已证实的22项，八个原延期仍延期。R10 不实施产品 Unlock、transition 或原生 Socket Restart，也不裁定最终 Unlock 策略。
+日期：2026-12-06。基准：产品 M1 c923c60050e419240ae24e6c3dd7ecede2d3fcac；R09 回执、M2 台账与 Unlock v0.3。状态：R10 实机 7 PASS，见 [正式回执](R10-LIVE-VALIDATION-2026-12-06.md)。七项新用例，不复跑 R07/R09 已证实的22项，八个原延期仍延期。R10 不实施产品 Unlock、transition 或原生 Socket Restart，也不裁定最终 Unlock 策略。
 
 | ID | 范围 | 触发及断言 |
 |---|---|---|

@@ -133,3 +133,7 @@ R09 推荐计划（四项工具代表性回归、四项新增业务、两项 NQ�
     bash tests/qualification/run.sh --case "$CASES"
 
 审核最终 CI 和计划后追加 --execute --shared。COLD-HELD 必须为本轮末项；其合法遗留 Held 不自动清除，现有 quiet_shared 将拒绝之后的共享实验，需后续按真实遗留身份审核并明确新窗口。8个延期项仍延期。NQ 原生实测若没有形成实际等待队列，记录 INCONCLUSIVE；不可用已接受连接的关闭冒充 FlushPending 清理证据。
+
+## 11. R10 回执与 R11 前置
+
+[R10](../../docs/R10-LIVE-VALIDATION-2026-12-06.md) 7 PASS、8/8 COMPLETE；11041/11085 纳入固定历史保护。仍不授权操作任何历史样本；旧 quiet_shared 不允许 Held，下一轮需针对遗留 Held 安全准入。R11 v0.4 选择直接利用 FlushPending，不实现主动 Restart/transition。旧运行器仍固定 M1，禁止对新产品直接绕过 pin。
