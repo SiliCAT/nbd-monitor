@@ -487,9 +487,108 @@ finish_run() {
 }
 
 release_run() {
-    # Q07 intentionally deferred. Never allow the old unlock to clear
-    # a new durable protection record without its complete audit.
-    die "unlock_deferred_r01"
+    require_epoch; lock_global; load_config
+    [[ ${ids[$port]+set} && ${modes[$port]} == managed ]] || die "unlock_unknown_managed_resource"
+    lock_resource
+    load_persistent && load_owner && [[ ${ps[resource_id]} == "${ids[$port]}" && ${own[resource_id]} == "${ids[$port]}" && ${own[mode]} == managed ]] || die "unlock_identity_unknown"
+    ! exists "$directory/transition" || die "unlock_transition_present"
+    load_current
+    local b e p sid run=- kind published original reason path dev ino k basis
+    local resume=no auditdir=$persistent/unlock auditpath
+    local -A audit=() review=()
+    if [[ ${ps[protection]} == clear ]]; then
+        case ${ps[receipt_kind]} in manual|legacy_unlock) ;; *) die "unlock_not_protected" ;; esac
+        resume=yes
+        b=${ps[receipt_boot]} e=${ps[receipt_epoch]} p=${ps[receipt_publication]} sid=${ps[receipt_session]}
+    else
+        b=${ps[protect_boot]} e=${ps[protect_epoch]} p=${ps[protect_publication]} sid=${ps[protect_session]}
+    fi
+    auditpath=$auditdir/${ps[resource_id]}.$b.$e.$p.$sid.$epoch.audit
+    if [[ $resume == yes ]]; then
+        unlock_read_audit || die "unlock_receipt_audit_unknown"
+        original=${audit[protection]} reason=${audit[protect_reason]} path=${audit[protect_image]} dev=${audit[protect_dev]} ino=${audit[protect_ino]}
+    else
+        original=${ps[protection]} reason=${ps[protect_reason]} path=${ps[protect_image]} dev=${ps[protect_dev]} ino=${ps[protect_ino]}
+        if exists "$auditpath"; then unlock_read_audit || die "unlock_audit_unknown"; fi
+    fi
+    [[ $path == "${images[$port]}" && ${ps[publish]} == yes ]] || die "unlock_definition_mismatch"
+    check_candidate "$path" "${exports[$port]}" managed
+    local checked_dev=$image_dev checked_ino=$image_ino
+    if [[ $b == "$boot" ]]; then
+        [[ $dev == "$checked_dev" && $ino == "$checked_ino" ]] || die "unlock_image_identity_changed"
+    fi
+    if [[ $e == "$epoch" ]]; then
+        [[ $b == "$boot" && $original == blocked && $current == "$sid" &&
+           ${state[resource_id]} == "${ps[resource_id]}" && ${state[publication]} == "$p" &&
+           ${state[result]} == failed && ${state[reason]} == "$reason" && ${state[handoff]} == pending &&
+           ( ${state[phase]} == blocked || ${state[phase]} == released ) && ${state[ended]} != 0 ]] || die "unlock_not_current_blocked"
+        kind=manual published=yes
+        [[ $resume == no || ( ${ps[receipt_kind]} == manual && ${state[phase]} == released ) ]] || die "unlock_receipt_mismatch"
+        load_authority && owner_matches_session &&
+            [[ ${pub[publication]} == "$p" && ${pub[gate]} == open && ${pub[image]} == "$path" &&
+               ${pub[export]} == "${exports[$port]}" && ${pub[dev]} == "$dev" && ${pub[ino]} == "$ino" ]] || die "unlock_publication_unknown"
+        run=${state[run]}
+        valid_id "$run" && load_native_record "$run" &&
+            [[ ${runrec[mode]} == managed && ${runrec[resource_id]} == "${ps[resource_id]}" && ${runrec[publication]} == "$p" &&
+               ${runrec[session]} == "$sid" && ${runrec[pid]} == "${state[pid]}" && ${runrec[start]} == "${state[start]}" &&
+               ${runrec[image]} == "$path" && ${runrec[dev]} == "$dev" && ${runrec[ino]} == "$ino" &&
+               ${runrec[result]} == "${state[qemu_result]}" && ${runrec[code]} == "${state[qemu_code]}" &&
+               ${runrec[status]} == "${state[qemu_status]}" && ${runrec[released]} == "${state[released]}" &&
+               ${runrec[ended]} != 0 ]] || die "unlock_run_unknown"
+        for k in result code status; do
+            valid_code "${runrec[$k]}" && [[ ${runrec[$k]} != - && ${runrec[$k]} != unknown ]] || die "unlock_exit_unknown"
+        done
+        if [[ ${runrec[released]} == yes ]]; then
+            [[ ${runrec[result]} == success && ${runrec[code]} == exited && ${runrec[status]} == 0 && ${own[kind]} == idle ]] || die "unlock_release_mismatch"
+            basis=native_released
+        else
+            basis=manual_native_release
+            if [[ ${own[kind]} == occupied ]]; then
+                [[ ${state[phase]} == blocked && ${own[session]} == "$sid" && ${own[invocation]} == "$run" &&
+                   ${own[pid]} == "${runrec[pid]}" && ${own[start]} == "${runrec[start]}" && ${own[acquired]} == "${runrec[acquired]}" ]] || die "unlock_owner_mismatch"
+            elif [[ ${own[kind]} == idle && ${audit[schema]:-} == 1 ]]; then :
+            else die "unlock_owner_unknown"; fi
+        fi
+        if [[ ${state[phase]} == released && ${audit[schema]:-} != 1 ]]; then die "unlock_release_audit_missing"; fi
+        unlock_original_gone "${runrec[pid]}" "${runrec[start]}" || die "unlock_original_process_present"
+    else
+        kind=legacy_unlock published=no basis=legacy_idle
+        [[ $resume == no || ${ps[receipt_kind]} == legacy_unlock ]] || die "unlock_receipt_mismatch"
+        [[ -z $current && ${own[kind]} == idle && ${own[publication]} == - ]] &&
+            ! exists "$directory/publication" && safe_dir "$directory/runs" || die "unlock_legacy_runtime_present"
+        local f
+        for f in "$directory/"*.state "$directory/runs/"*; do ! exists "$f" || die "unlock_legacy_runtime_present"; done
+    fi
+    [[ $resume == no || ${ps[receipt_run]} == "$run" ]] || die "unlock_receipt_mismatch"
+    unlock_native_quiet "$published" || die "unlock_native_not_quiet"
+    review=([schema]=1 [port]="$port" [resource_id]="${ps[resource_id]}"
+        [protect_boot]="$b" [protect_epoch]="$e" [protect_publication]="$p" [protect_session]="$sid"
+        [protection]="$original" [protect_reason]="$reason" [protect_image]="$path" [protect_dev]="$dev" [protect_ino]="$ino"
+        [audit_boot]="$boot" [audit_epoch]="$epoch" [uid]="$EUID" [time]=- [basis]="$basis" [run]="$run"
+        [pid]="${runrec[pid]:--}" [start]="${runrec[start]:--}" [result]="${runrec[result]:--}"
+        [code]="${runrec[code]:--}" [status]="${runrec[status]:--}" [released]="${runrec[released]:--}")
+    unlock_save_audit
+    if [[ $kind == manual ]]; then
+        if [[ ${own[kind]} == occupied ]]; then owner_idle "${state[resource_id]}" "$p" managed; fi
+        if [[ ${state[phase]} == blocked ]]; then
+            # Preserve the raw native released fact and the original failed
+            # result/reason/ended. Manual release is independently audited.
+            state[phase]=released
+            save_state
+        fi
+    fi
+    image_identity "$path" && [[ $image_dev == "$checked_dev" && $image_ino == "$checked_ino" ]] || die "unlock_image_identity_changed"
+    unlock_native_quiet "$published" || die "unlock_native_not_quiet"
+    commit_clear "$kind" "$b" "$e" "$p" "$sid" "$run"
+    if [[ $kind == manual ]]; then
+        # A late activation cannot acquire while the current handoff is pending.
+        unlock_native_quiet yes || die "unlock_handoff_native_not_quiet"
+        state[handoff]=done
+        save_state
+    fi
+    local event=manual_unlock
+    if [[ $resume == yes && $kind == legacy_unlock ]]; then event=manual_unlock_resync; fi
+    log "event=$event kind=$kind resource_id=${ps[resource_id]} protect_boot=$b protect_epoch=$e publication=$p session=$sid run=$run uid=$EUID basis=$basis"
 }
 
 scan() {
@@ -513,7 +612,7 @@ usage() {
     printf '%s\n' 'usage: nbd-server add PORT --image PATH --export NAME --mode managed|native' \
         '       nbd-server modify PORT [--image PATH] [--export NAME] [--mode managed|native]' \
         '       nbd-server remove|publish|unpublish|show|check PORT' \
-        '       nbd-server list | initialize | request | scan | observer-scan | export PORT | finish PORT | unlock PORT SESSION'
+        '       nbd-server list | initialize | request | scan | observer-scan | export PORT | finish PORT | unlock PORT'
 }
 
 case ${1:-} in
@@ -525,7 +624,7 @@ case ${1:-} in
     request|scan|observer-scan|initialize|list) (( $# == 1 )) || die "invalid_arguments";;
     add|modify) (( $# >= 4 )) || die "invalid_arguments"; valid_port "$2" || die "invalid_port";;
     remove|publish|unpublish|show|check|export|finish) (( $# == 2 )) || die "invalid_arguments"; valid_port "$2" || die "invalid_port";;
-    unlock) (( $# == 3 )) || die "invalid_arguments"; valid_port "$2" && valid_id "$3" || die "invalid_target";;
+    unlock) (( $# == 2 )) || die "invalid_arguments"; valid_port "$2" || die "invalid_port";;
     *) usage >&2; exit 1 ;;
 esac
 action=$1

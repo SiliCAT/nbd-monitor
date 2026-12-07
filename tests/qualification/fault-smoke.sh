@@ -29,16 +29,28 @@ case $1 in
     show)
         if [[ -e $0.$u ]]; then printf 'ActiveState=active\nSubState=listening\n'
         else printf 'ActiveState=inactive\nSubState=dead\n'; fi
-        printf 'MainPID=0\nControlPID=0\nJob=0\nInvocationID=\n' ;;
+        printf 'MainPID=%s\nControlPID=0\nJob=%s\nInvocationID=\n' "${MOCK_MAIN:-0}" "${MOCK_JOB:-0}"
+        printf 'ControlGroup=%s\nKillMode=%s\nSendSIGKILL=yes\nAccept=no\nFlushPending=%s\n' "${MOCK_CGROUP:-}" "${MOCK_KILL:-control-group}" "${MOCK_FLUSH:-yes}" ;;
     *) exit 1 ;;
 esac
 MOCK
+    cat > "$tmp/bin/ss" <<'SS'
+#!/bin/bash
+set -euo pipefail
+[[ $* == '-H -ant sport = :10921' ]]
+[[ ${MOCK_SS_FAIL:-0} == 0 ]] || exit 1
+if [[ -e $NBD_SERVER_SYSTEMCTL.nbd-export@10921.socket ]]; then
+    printf 'LISTEN %s 4096 0.0.0.0:10921 0.0.0.0:*\n' "${MOCK_QUEUE:-0}"
+fi
+if [[ ${MOCK_TCP:-0} == 1 ]]; then printf 'ESTAB 0 0 127.0.0.1:10921 127.0.0.1:41111\n'; fi
+SS
     cat > "$tmp/bin/sync" <<'SYNC'
 #!/bin/bash
 set -euo pipefail
 case $FAULT_KIND in
     file) [[ ${!#} != "$FAULT_PARENT"/.nbd.* ]] || { echo 'INJECT sync file' >&2; exit 1; } ;;
     dir) [[ ${!#} != "$FAULT_PARENT" ]] || { echo 'INJECT sync dir' >&2; exit 1; } ;;
+    clear_dir) if [[ ${!#} == "$FAULT_PARENT" ]] && grep -qx protection=clear "$FAULT_PARENT/10921.state"; then echo 'INJECT clear directory sync' >&2; exit 1; fi ;;
     removed_dir) if [[ ${!#} == "$FAULT_PARENT" && ! -e "$FAULT_PARENT/10921.state" ]]; then echo 'INJECT sync dir after retirement' >&2; exit 1; fi ;;
 esac
 exec "$REAL_SYNC" "$@"
@@ -134,7 +146,7 @@ case_block_file() {
     fault_ctl file "$NBD_SERVER_PERSISTENT" close 10921 "$sid" unknown connected -
     grep -qx protection=held "$p"
     [[ $(sed -n '6p' "$d/$sid.state") == blocked ]]
-    unavailable; admit_denied; reject "$srv" unlock 10921 "$sid"
+    unavailable; admit_denied; reject "$srv" unlock 10921
 }
 case_reservation_clear_dir() {
     add; "$srv" publish 10921; admit
@@ -268,8 +280,207 @@ case_history_rm_run() {
     [[ $(cat "$d/current") == "$sid2" ]]
 }
 
+# R11 isolated artificial authority and native-query fixtures, not real NBD.
+# Existing product entry and commit helpers are exercised; no new product seam.
+unlock_cmd() { env PATH="$tmp/bin:$PATH" FAULT_KIND=none FAULT_PARENT=- "$srv" unlock 10921 "$@"; }
+blocked_fixture() {
+    ready_fixture
+    local up now
+    read -r up _ < /proc/uptime; now=$((10#${up%.*}*100+10#${up#*.}))
+    sed -i -e '6s/.*/blocked/' -e '15s/.*/failed/' -e '16s/.*/close_timeout/' -e "17s/.*/$now/" "$d/$sid.state"
+    sed -i -e 's/^protection=.*/protection=blocked/' -e 's/^protect_reason=.*/protect_reason=close_timeout/' "$p"
+}
+occupied_fixture() {
+    blocked_fixture
+    local acquired; acquired=$(sed -n 's/^acquired=//p' "$d/runs/$run.state")
+    sed -i -e '11s/.*/signal/' -e '12s/.*/killed/' -e '13s/.*/KILL/' -e '14s/.*/no/' -e '16s/.*/server_exit_unconfirmed/' "$d/$sid.state"
+    sed -i 's/^protect_reason=.*/protect_reason=server_exit_unconfirmed/' "$p"
+    sed -i -e 's/^result=.*/result=signal/' -e 's/^code=.*/code=killed/' -e 's/^status=.*/status=KILL/' -e 's/^released=.*/released=no/' "$d/runs/$run.state"
+    sed -i -e 's/^kind=.*/kind=occupied/' -e "s/^session=.*/session=$sid/" -e "s/^invocation=.*/invocation=$run/" -e 's/^pid=.*/pid=123/' -e 's/^start=.*/start=456/' -e "s/^acquired=.*/acquired=$acquired/" "$d/ownership"
+}
+manual_done() {
+    local release=$1 audit
+    grep -qx protection=clear "$p"
+    grep -qx receipt_kind=manual "$p"
+    grep -qx receipt_session="$sid" "$p"; grep -qx receipt_run="$run" "$p"
+    grep -qx kind=idle "$d/ownership"
+    [[ $(sed -n '6p' "$d/$sid.state") == released && $(sed -n '14p' "$d/$sid.state") == "$release" &&
+       $(sed -n '15p' "$d/$sid.state") == failed && $(sed -n '23p' "$d/$sid.state") == done ]]
+    local -a a=("$NBD_SERVER_PERSISTENT/unlock/"*.audit)
+    [[ ${#a[@]} == 1 && -f ${a[0]} && $(stat -c %a "${a[0]}") == 600 ]]
+    audit=${a[0]}
+    grep -qx protect_session="$sid" "$audit"; grep -qx run="$run" "$audit"
+    grep -qx released="$release" "$audit"; grep -qx uid=0 "$audit"
+    [[ $(ctl status 10921 "$sid2") == "1 available $sid2 "* ]]
+}
+case_unlock_idle() {
+    blocked_fixture
+    local old pub
+    old=$(sha256sum "$d/runs/$run.state"); pub=$(sha256sum "$d/publication")
+    unlock_cmd
+    manual_done yes
+    [[ $old == "$(sha256sum "$d/runs/$run.state")" && $pub == "$(sha256sum "$d/publication")" ]]
+    grep -qx basis=native_released "$NBD_SERVER_PERSISTENT/unlock/"*.audit
+    reject unlock_cmd
+    [[ $(ctl admit 10921 "$sid2" MAN client2) == "1 admitted $sid2 - -" ]]
+    local before; before=$(sha256sum "$p" "$d/ownership" "$d/current" "$d/$sid2.state")
+    reject unlock_cmd
+    [[ $before == "$(sha256sum "$p" "$d/ownership" "$d/current" "$d/$sid2.state")" ]]
+    # Failed record and raw Run remain historical, not a second normal exit.
+    [[ -f $d/$sid.state && $old == "$(sha256sum "$d/runs/$run.state")" ]]
+}
+case_unlock_occupied() {
+    occupied_fixture
+    local old pub
+    old=$(sha256sum "$d/runs/$run.state"); pub=$(sha256sum "$d/publication")
+    unlock_cmd; manual_done no
+    [[ $old == "$(sha256sum "$d/runs/$run.state")" && $pub == "$(sha256sum "$d/publication")" ]]
+    grep -qx basis=manual_native_release "$NBD_SERVER_PERSISTENT/unlock/"*.audit
+    grep -qx protect_reason=server_exit_unconfirmed "$NBD_SERVER_PERSISTENT/unlock/"*.audit
+}
+case_unlock_refusals() {
+    blocked_fixture
+    local before; before=$(sha256sum "$p" "$d/ownership" "$d/publication" "$d/$sid.state" "$d/runs/$run.state")
+    reject unlock_cmd "$sid"
+    MOCK_JOB=19 reject unlock_cmd
+    MOCK_MAIN=123 reject unlock_cmd
+    MOCK_KILL=process reject unlock_cmd
+    MOCK_CGROUP=/unknown/path reject unlock_cmd
+    MOCK_FLUSH=no reject unlock_cmd
+    MOCK_QUEUE=2 reject unlock_cmd
+    MOCK_TCP=1 reject unlock_cmd
+    MOCK_SS_FAIL=1 reject unlock_cmd
+    : > "$d/transition"
+    reject unlock_cmd
+    rm -- "$d/transition"
+    [[ $before == "$(sha256sum "$p" "$d/ownership" "$d/publication" "$d/$sid.state" "$d/runs/$run.state")" && ! -e $NBD_SERVER_PERSISTENT/unlock ]]
+    # Real live PID/start pair, even with synthetic quiet unit.
+    local procstart
+    procstart=$(sed 's/^.*) //' "/proc/$$/stat" | awk '{print $20}')
+    sed -i -e "4s/.*/$$/" -e "5s/.*/$procstart/" "$d/$sid.state"
+    sed -i -e "s/^pid=.*/pid=$$/" -e "s/^start=.*/start=$procstart/" "$d/runs/$run.state"
+    before=$(sha256sum "$p")
+    reject unlock_cmd
+    [[ $before == "$(sha256sum "$p")" && ! -e $NBD_SERVER_PERSISTENT/unlock ]]
+}
+case_unlock_identity() {
+    blocked_fixture
+    local before
+    sed -i "s/^session=.*/session=$sid2/" "$d/runs/$run.state"
+    before=$(sha256sum "$p" "$d/ownership")
+    reject unlock_cmd
+    [[ $before == "$(sha256sum "$p" "$d/ownership")" && ! -e $NBD_SERVER_PERSISTENT/unlock ]]
+}
+case_unlock_audit_file() {
+    occupied_fixture
+    fault file "$NBD_SERVER_PERSISTENT/unlock" "$srv" unlock 10921
+    grep -qx protection=blocked "$p"; grep -qx kind=occupied "$d/ownership"
+    [[ $(sed -n '6p' "$d/$sid.state") == blocked ]]
+    unavailable; admit_denied
+    unlock_cmd; manual_done no
+}
+case_unlock_audit_dir() {
+    occupied_fixture
+    fault dir "$NBD_SERVER_PERSISTENT/unlock" "$srv" unlock 10921
+    grep -qx protection=blocked "$p"; grep -qx kind=occupied "$d/ownership"
+    unavailable; admit_denied
+    unlock_cmd; manual_done no
+}
+case_unlock_owner_mv() {
+    occupied_fixture
+    fault mv_target "$d/ownership" "$srv" unlock 10921
+    grep -qx protection=blocked "$p"; grep -qx kind=occupied "$d/ownership"
+    unavailable; admit_denied
+    unlock_cmd; manual_done no
+}
+case_unlock_session_mv() {
+    occupied_fixture
+    fault mv_target "$d/$sid.state" "$srv" unlock 10921
+    grep -qx protection=blocked "$p"; grep -qx kind=idle "$d/ownership"
+    [[ $(sed -n '6p' "$d/$sid.state") == blocked ]]
+    unavailable; admit_denied
+    unlock_cmd; manual_done no
+}
+case_unlock_clear_file() {
+    occupied_fixture
+    fault file "$NBD_SERVER_PERSISTENT" "$srv" unlock 10921
+    grep -qx protection=blocked "$p"; grep -qx kind=idle "$d/ownership"
+    [[ $(sed -n '6p' "$d/$sid.state") == released && $(sed -n '23p' "$d/$sid.state") == pending ]]
+    unavailable; admit_denied
+    unlock_cmd; manual_done no
+}
+case_unlock_clear_dir() {
+    occupied_fixture
+    fault clear_dir "$NBD_SERVER_PERSISTENT" "$srv" unlock 10921
+    grep -qx protection=clear "$p"; grep -qx receipt_kind=manual "$p"
+    [[ $(sed -n '23p' "$d/$sid.state") == pending ]]
+    unavailable; admit_denied; reject "$srv" unpublish 10921
+    unlock_cmd; manual_done no
+}
+case_unlock_handoff_mv() {
+    occupied_fixture
+    fault mv_done "$d/$sid.state" "$srv" unlock 10921
+    grep -qx protection=clear "$p"; [[ $(sed -n '23p' "$d/$sid.state") == pending ]]
+    unavailable; admit_denied
+    unlock_cmd; manual_done no
+}
+case_unlock_missing_audit() {
+    occupied_fixture
+    fault mv_target "$d/$sid.state" "$srv" unlock 10921
+    rm -- "$NBD_SERVER_PERSISTENT/unlock/"*.audit
+    local before; before=$(sha256sum "$p" "$d/ownership" "$d/$sid.state")
+    reject unlock_cmd
+    [[ $before == "$(sha256sum "$p" "$d/ownership" "$d/$sid.state")" ]]
+    unavailable; admit_denied
+}
+legacy_fixture() {
+    local kind=$1
+    if [[ $kind == held ]]; then add; "$srv" publish 10921; admit
+    else occupied_fixture; fi
+    local before; before=$(sha256sum "$p")
+    # Only in isolated fixture: simulate a genuinely new runtime namespace.
+    rm -rf -- "$NBD_SERVER_RUNTIME"
+    rm -- "$NBD_SERVER_SYSTEMCTL.nbd-export@10921.socket"
+    INVOCATION_ID=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb "$srv" initialize
+    [[ $before == "$(sha256sum "$p")" && ! -e $d/current && ! -e $d/publication ]]
+    grep -qx protection="$kind" "$p"; grep -qx kind=idle "$d/ownership"
+}
+legacy_done() {
+    local original=$1
+    grep -qx protection=clear "$p"; grep -qx publish=yes "$p"
+    grep -qx receipt_kind=legacy_unlock "$p"; grep -qx receipt_session="$sid" "$p"
+    grep -qx receipt_run=- "$p"; grep -qx kind=idle "$d/ownership"
+    [[ ! -e $d/current && ! -e $d/publication && ! -e $NBD_SERVER_SYSTEMCTL.nbd-export@10921.socket ]]
+    grep -qx protection="$original" "$NBD_SERVER_PERSISTENT/unlock/"*.audit
+    grep -qx basis=legacy_idle "$NBD_SERVER_PERSISTENT/unlock/"*.audit
+    unavailable; admit_denied
+}
+case_unlock_legacy_held() {
+    legacy_fixture held
+    unlock_cmd; legacy_done held
+    "$srv" publish 10921
+    [[ $(ctl admit 10921 "$sid2" MAN client2) == "1 admitted $sid2 - -" ]]
+}
+case_unlock_legacy_blocked() {
+    legacy_fixture blocked
+    unlock_cmd; legacy_done blocked
+    grep -qx protect_reason=server_exit_unconfirmed "$NBD_SERVER_PERSISTENT/unlock/"*.audit
+}
+case_unlock_legacy_dir() {
+    legacy_fixture held
+    fault clear_dir "$NBD_SERVER_PERSISTENT" "$srv" unlock 10921
+    legacy_done held
+    unlock_cmd; legacy_done held
+}
+case_unlock_same_epoch_held() {
+    add; "$srv" publish 10921; admit
+    local before; before=$(sha256sum "$p" "$d/ownership" "$d/$sid.state")
+    reject unlock_cmd
+    [[ $before == "$(sha256sum "$p" "$d/ownership" "$d/$sid.state")" ]]
+}
+
 bad=0
-for c in add_file add_dir remove_dir publish_dir hold_file hold_dir block_file reservation_clear_dir normal_clear_file normal_clear_dir unpublish_dir hold_owner_mv hold_session_mv hold_current_mv normal_done_mv history_rm_run; do
+for c in add_file add_dir remove_dir publish_dir hold_file hold_dir block_file reservation_clear_dir normal_clear_file normal_clear_dir unpublish_dir hold_owner_mv hold_session_mv hold_current_mv normal_done_mv history_rm_run unlock_idle unlock_occupied unlock_refusals unlock_identity unlock_audit_file unlock_audit_dir unlock_owner_mv unlock_session_mv unlock_clear_file unlock_clear_dir unlock_handoff_mv unlock_missing_audit unlock_legacy_held unlock_legacy_blocked unlock_legacy_dir unlock_same_epoch_held; do
     set +e
     (set -euo pipefail; setup "$c"; "case_$c") > "$root/$c.log" 2>&1
     rc=$?

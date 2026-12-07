@@ -51,7 +51,7 @@ Observer 不是另一种 mode，而是 Managed 资源的独立观察安排。停
 
 建议使用全新的 Debian trixie / systemd 实验容器或主机，已验证的代表性服务端为 Debian 13.8 Incus 容器，客户端为 Debian 内核 NBD。非 systemd、其他发行版、Windows 以及 NBD Boot 不在本手册已验收范围。
 
-- 服务端依赖 Bash、GNU coreutils、util-linux、systemd、qemu-utils；不需要 Python 或独立数据库，也不需要服务端加载内核 NBD 设备。
+- 服务端依赖 Bash、GNU coreutils、util-linux、systemd、qemu-utils、iproute2（Unlock 只读原生审核使用 ss）；不需要 Python 或独立数据库，也不需要服务端加载内核 NBD 设备。
 - /srv/images.nbd 为示例镜像卷，必须由管理员预先准备，确认挂载真实存在，避免写到未挂载的根目录。
 - /etc/nbd-server.conf 与 /var/lib/nbd-server/resources 是权威信息，必须处于可持久写入的存储；/run/nbd-server 与 /run/nbd-observer 必须为运行期存储。容器重新生成不等于普通容器重启。
 - 所有目标系统命令以 root 或 sudo 执行。源码目录可以由普通用户拥有，安装后的项目文件必须为 root:root。
@@ -155,7 +155,7 @@ Observer 不是另一种 mode，而是 Managed 资源的独立观察安排。停
 
 PORT 为 1–65535 的十进制正整数且不能为 11120，不使用前导零。NAME 为 1–128 个英文字母、数字、下划线、点或连字符（区分大小写）。PATH 为绝对路径，建议简洁无空格、无链接、固定存储卷上的常规文件；实现检查常规文件及 dev/inode 冲突，不等于检查整个 QCOW2 依赖链或数据完整性。服务端固定 --format=qcow2 --shared=1。所有资源必须在外部遵守独占，不使用可能共享底层写入的镜像链，不在线替换文件、重命名或通过 qemu-img 修改镜像。
 
-request、export、finish、initialize、scan、observer-scan 为内部 systemd 入口或专项调试入口，不作为日常用户接口。unlock PORT SESSION 虽出现在 help 中，目前始终拒绝 unlock_deferred_r01。
+request、export、finish、initialize、scan、observer-scan 为内部 systemd 入口或专项调试入口，不作为日常用户接口。R11 候选入口为 `unlock PORT`（root、非交互）；不启停 Socket。正式实机资格仍待验收，旧 M1 底本始终拒绝 Unlock。
 
 ## 5. 从零交付一项 Native 资源
 
@@ -323,7 +323,7 @@ Remove 不删除 QCOW2，不保证所有历史 Run/Session 目录随即消失；
 | Blocked / close_timeout | 即便原生 released=yes，仍缺有效 Confirm；保留保护 |
 | observation=gap/unknown | 核对观察预期、客户端 Observer、控制网络及观察日志；不得自动裁定或清保护 |
 
-未形成实际 Run 的预约超时可能合法 Clear（receipt_kind=not_started）；不是实际 Run 正常结束，也不是需要人工清除的 Blocked。真正 Blocked 在本冻结版本没有合法 Unlock 实现，必须停止受影响资源的使用并保留现场。不得回滚快照、删除 state、改 port/mode、重登记或通过重启规避保护。
+未形成实际 Run 的预约超时可能合法 Clear（receipt_kind=not_started）；不是实际 Run 正常结束，也不是需要人工清除的 Blocked。真正 Blocked 必须先停止受影响资源的使用并保留现场。R11 候选可在管理员完整审核后使用 `nbd-server unlock PORT`；同 Epoch 必须是可信失败轮次及已结束的原生 Run，遗留 Held/Blocked 必须核对实际对象及当前空闲。先确保旧客户端已卸载/断开、不会重连、无其他写入者，并按需离线验证镜像；命令本身不能证明这些外部事实。拒绝时调查，不强制停止或清理。成功后原 Publication/Gate 保持；遗留未实际发布仍须正式 Publish。人工依据存于 resources/unlock/*.audit，原 Run 不改写，不能把凭据当作新授权。候选未获生产准入。不得回滚快照、删除 state、改 port/mode、重登记或通过重启规避保护。
 
 ### 10.2 现场采集
 

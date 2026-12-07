@@ -129,9 +129,9 @@ echo 'PASS event-driven expiry and scan-triggered same expiry'
 check_reply "1 admitted $sid4 - -" 1 admit 10921 "$sid4" MAN client
 check_reply "1 failed $sid4 - reservation_device_conflict" 1 close 10921 "$sid4" unknown connected -
 grep -qx protection=blocked "$pstate"
-expect_fail "$srv" unlock 10921 "$sid4"
+expect_fail "$srv" unlock 10921
 expect_fail "$srv" unpublish 10921
 expect_fail "$srv" remove 10921
 grep -qx protection=blocked "$pstate"
-echo 'PASS failed reservation persists protection; deferred unlock cannot clear it'
+echo 'PASS failed reservation persists protection; untrusted same-epoch failed reservation cannot be manually cleared'
 echo 'R01 deterministic smoke PASS (not native or power-loss evidence)'

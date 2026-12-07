@@ -481,8 +481,121 @@ owner_matches_session() {
     [[ ${own[resource_id]} == "${state[resource_id]}" && ${own[boot]} == "${state[boot]}" && ${own[epoch]} == "${state[epoch]}" &&
         ${own[publication]} == "${state[publication]}" && ${own[mode]} == managed ]]
 }
+# Common durable Clear/receipt boundary; caller has proved legitimate release.
+# No changes to the normal/not_started evidence or handoff rules.
+commit_clear() {
+    local kind=$1 b=$2 e=$3 publication=$4 sid=$5 run=$6 k
+    if [[ ${ps[protection]} == clear ]]; then
+        [[ ${ps[receipt_kind]} == "$kind" && ${ps[receipt_boot]} == "$b" && ${ps[receipt_epoch]} == "$e" &&
+           ${ps[receipt_publication]} == "$publication" && ${ps[receipt_session]} == "$sid" && ${ps[receipt_run]} == "$run" ]] || die "clear_receipt_mismatch"
+        sync -- "$persistent/$port.state" && sync -- "$persistent" || die "clear_sync_failed"
+    else
+        case $kind:${ps[protection]} in
+            normal:held|not_started:held|manual:blocked|legacy_unlock:held|legacy_unlock:blocked) ;;
+            *) die "clear_protection_mismatch" ;;
+        esac
+        [[ ${ps[protect_boot]} == "$b" && ${ps[protect_epoch]} == "$e" &&
+           ${ps[protect_publication]} == "$publication" && ${ps[protect_session]} == "$sid" ]] || die "clear_protection_mismatch"
+        ps[protection]=clear ps[receipt_kind]=$kind ps[receipt_boot]=$b ps[receipt_epoch]=$e
+        ps[receipt_publication]=$publication ps[receipt_session]=$sid ps[receipt_run]=$run
+        for k in protect_boot protect_epoch protect_publication protect_session protect_image protect_dev protect_ino protect_reason; do ps[$k]=-; done
+        persist_save || die "clear_commit_failed"
+    fi
+}
+
+# R11 passive native boundary. The administrator still isolates external
+# clients/writers; these snapshots are not TCP Session authentication.
+unlock_native_quiet() {
+    local published=$1 data group=unknown kill=unknown force=unknown row
+    service_quiet || return 1
+    data=$("$systemctl" show --all --no-pager -p ControlGroup -p KillMode -p SendSIGKILL "nbd-export@$port.service") || return 1
+    while IFS= read -r row; do
+        case $row in
+            ControlGroup=*) group=${row#*=} ;;
+            KillMode=*) kill=${row#*=} ;;
+            SendSIGKILL=*) force=${row#*=} ;;
+        esac
+    done <<< "$data"
+    [[ $kill == control-group && $force == yes && $group != unknown ]] || return 1
+    # A realized cgroup must be empty recursively. A removed cgroup is
+    # acceptable only on a readable unified hierarchy, not on an unknown one.
+    if [[ -n $group ]]; then
+        [[ $group == /*/nbd-export@$port.service && $group != *'/../'* && $group != *'/./'* &&
+           $(stat -fc %T /sys/fs/cgroup) == cgroup2fs && -r /sys/fs/cgroup/cgroup.events ]] || return 1
+        if [[ -d /sys/fs/cgroup$group ]]; then
+            grep -Fxq 'populated 0' "/sys/fs/cgroup$group/cgroup.events" || return 1
+        else
+            [[ ! -e /sys/fs/cgroup$group ]] || return 1
+        fi
+    fi
+    if [[ $published == yes ]]; then
+        unit_view "nbd-export@$port.socket" && [[ $unit_active == active && $unit_sub == listening ]] && no_job || return 1
+        data=$("$systemctl" show --all --no-pager -p Accept -p FlushPending "nbd-export@$port.socket") || return 1
+        grep -Fxq Accept=no <<< "$data" && grep -Fxq FlushPending=yes <<< "$data" || return 1
+    else
+        socket_down || return 1
+    fi
+    # ss is read-only. Only the configured IPv4 listener with empty accept
+    # queue is allowed; TIME-WAIT does not own a live application socket.
+    # Other TCP states (including pending SYN/FIN) are conservatively refused.
+    data=$(ss -H -ant "sport = :$port") || return 1
+    awk -v pub="$published" -v p="0.0.0.0:$port" '
+        $1=="LISTEN" {n++; if($2!="0"||$4!=p) bad=1; next}
+        $1=="TIME-WAIT" {next}
+        NF {bad=1}
+        END {exit(bad || n!=(pub=="yes"?1:0))}
+    ' <<< "$data" || return 1
+    service_quiet || return 1
+    if [[ $published == yes ]]; then
+        unit_view "nbd-export@$port.socket" && [[ $unit_active == active && $unit_sub == listening ]] && no_job
+    else socket_down; fi
+}
+
+unlock_original_gone() {
+    local pid=$1 start=$2
+    [[ -r /proc/self/stat ]] || return 1
+    if read_process "$pid" 2>/dev/null; then
+        [[ $process_start != "$start" || $process_state == Z || $process_state == X ]]
+    else
+        [[ ! -e /proc/$pid ]]
+    fi
+}
+
+# Immutable, minimal manual review record. This is historical evidence, NOT
+# an additional protection state or permission to acquire a resource.
+readonly unlock_keys=(schema port resource_id protect_boot protect_epoch protect_publication protect_session protection protect_reason protect_image protect_dev protect_ino audit_boot audit_epoch uid time basis run pid start result code status released)
+unlock_read_audit() {
+    safe_dir "$auditdir" && record_read "$auditpath" audit "${unlock_keys[@]}" || return 1
+    [[ ${audit[port]} == "$port" && ${audit[resource_id]} == "${ps[resource_id]}" &&
+       ${audit[protect_boot]} == "$b" && ${audit[protect_epoch]} == "$e" &&
+       ${audit[protect_publication]} == "$p" && ${audit[protect_session]} == "$sid" &&
+       ${audit[audit_boot]} == "$boot" && ${audit[audit_epoch]} == "$epoch" &&
+       ${audit[uid]} == 0 ]] && valid_number "${audit[time]}" &&
+        valid_image_path "${audit[protect_image]}" && valid_number "${audit[protect_dev]}" && [[ ${audit[protect_ino]} =~ ^[0-9]+$ ]] || return 1
+    case ${audit[protection]} in
+        held) [[ ${audit[protect_reason]} == - ]] ;;
+        blocked) valid_code "${audit[protect_reason]}" && [[ ${audit[protect_reason]} != - ]] ;;
+        *) return 1 ;;
+    esac
+}
+unlock_save_audit() {
+    local k payload
+    if exists "$auditpath"; then
+        unlock_read_audit || die "unlock_audit_unknown"
+        for k in "${unlock_keys[@]}"; do
+            [[ $k == time || ${audit[$k]} == "${review[$k]}" ]] || die "unlock_audit_mismatch"
+        done
+        sync -- "$auditpath" && sync -- "$auditdir" && sync -- "$persistent" || die "unlock_audit_sync_failed"
+    else
+        make_dir "$auditdir" && sync -- "$persistent" || die "unlock_audit_directory_failed"
+        review[time]=$(date +%s) || die "unlock_audit_time_failed"
+        valid_number "${review[time]}" || die "unlock_audit_time_invalid"
+        payload=$(record_lines review "${unlock_keys[@]}") || die "unlock_audit_invalid"
+        durable_replace "$auditpath" "$payload" || die "unlock_audit_commit_failed"
+    fi
+}
 clear_current() {
-    local kind=$1 k
+    local kind=$1
     load_persistent && load_owner && owner_matches_session && [[ ${own[kind]} == idle && ${ps[resource_id]} == "${state[resource_id]}" ]] || die "clear_owner_unknown"
     case $kind in
         normal)
@@ -496,17 +609,7 @@ clear_current() {
                ${state[pid]} == - && ${state[start]} == - ]] || die "clear_reservation_evidence_missing" ;;
         *) die "clear_kind_unsupported" ;;
     esac
-    if [[ ${ps[protection]} == clear ]]; then
-        [[ ${ps[receipt_kind]} == "$kind" && ${ps[receipt_boot]} == "${state[boot]}" && ${ps[receipt_epoch]} == "${state[epoch]}" &&
-           ${ps[receipt_publication]} == "${state[publication]}" && ${ps[receipt_session]} == "${state[session]}" && ${ps[receipt_run]} == "${state[run]}" ]] || die "clear_receipt_mismatch"
-        sync -- "$persistent/$port.state" && sync -- "$persistent" || die "clear_sync_failed"
-    else
-        [[ ${ps[protection]} == held ]] && protection_matches || die "clear_protection_mismatch"
-        ps[protection]=clear ps[receipt_kind]=$kind ps[receipt_boot]=${state[boot]} ps[receipt_epoch]=${state[epoch]}
-        ps[receipt_publication]=${state[publication]} ps[receipt_session]=${state[session]} ps[receipt_run]=${state[run]}
-        for k in protect_boot protect_epoch protect_publication protect_session protect_image protect_dev protect_ino protect_reason; do ps[$k]=-; done
-        persist_save || die "clear_commit_failed"
-    fi
+    commit_clear "$kind" "${state[boot]}" "${state[epoch]}" "${state[publication]}" "${state[session]}" "${state[run]}"
     state[handoff]=done
     save_state
     log "event=protection_handoff session=${state[session]} run=${state[run]} kind=$kind"
