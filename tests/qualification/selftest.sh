@@ -7,7 +7,7 @@ mkdir "$tmp/bin"
 # If plan execution accidentally reaches any remote tool, leave an unmistakable sentinel.
 for x in ssh incus; do printf '#!/bin/bash\ntouch "%s/REMOTE_CALLED"\nexit 99\n' "$tmp" > "$tmp/bin/$x"; chmod 700 "$tmp/bin/$x"; done
 export PATH="$tmp/bin:$PATH"
-for f in "$here/run.sh" "$here/cases.sh" "$here/lib/common.sh" "$here/lib/evidence.sh" "$here/lib/native-queue.sh" "$here/fault-smoke.sh"; do bash -n "$f"; done
+for f in "$here/run.sh" "$here/cases.sh" "$here/lib/common.sh" "$here/lib/evidence.sh" "$here/lib/native-queue.sh" "$here/lib/live-queue.sh" "$here/fault-smoke.sh"; do bash -n "$f"; done
 bash "$here/run.sh" --all > "$tmp/all"
 grep -q '^Q01-STATIC ' "$tmp/all"
 grep -q '^Q06-COLD ' "$tmp/all"
@@ -125,3 +125,21 @@ grep -q '^Q03-NQ-RESET .*shared ' "$tmp/nq"
 grep -q '^Selected=2 execute=0 shared=0' "$tmp/nq"
 [[ ! -e $tmp/REMOTE_CALLED ]]
 echo 'PASS NQ plan selection and helper syntax; no native lab operation'
+
+r10=Q03-NQ-NORMAL,Q03-NQ-FAULT,Q03-PUBLISH-RACE,Q04-FOREIGN-FAULT,Q08-LATE-HEARTBEAT,Q09-R-DEADLINE,Q06-COLD-HELD
+bash "$here/run.sh" --case "$r10" > "$tmp/r10"
+grep -q '^Selected=7 execute=0 shared=0$' "$tmp/r10"
+[[ $(grep '^Q' "$tmp/r10" | tail -1 | awk '{print $1}') == Q06-COLD-HELD ]]
+for id in ${r10//,/ }; do grep -q "^$id " "$tmp/r10"; done
+grep -q '^Q04-FOREIGN-FAULT .*shared ' "$tmp/r10"
+grep -q '^Q06-COLD-HELD .*shared ' "$tmp/r10"
+# Validate the actual registered function names and all embedded Bash here-docs.
+source "$here/cases.sh"
+while IFS='|' read -r id groups scope fn title; do
+    [[ $scope == deferred ]] || declare -F "$fn" >/dev/null
+done <<< "$CASES"
+# All embedded remote Bash programs in cases.sh must parse independently.
+awk '/<<\047[A-Z]+\047/{split($0,a,"\047"); end=a[2]; file="'+"$tmp"+String.raw'/heredoc-"++n; next} end!="" {if($0==end){close(file);end="";next} print > file} END{if(end!="")exit 1}' "$here/cases.sh"
+for f in "$tmp"/heredoc-*; do bash -n "$f"; done
+[[ ! -e $tmp/REMOTE_CALLED ]]
+echo 'PASS R10 exact plan, shared scopes, cold Held last, registered functions and remote syntax'

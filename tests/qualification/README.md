@@ -122,3 +122,14 @@ R09 推荐计划（四项工具代表性回归、四项新增业务、两项 NQ�
 ## 9. R09 回执与工具收敛
 
 [R09 实机回执](../../docs/R09-LIVE-VALIDATION-2026-12-06.md)：10 PASS、20/20 COMPLETE，累计2301s；F02/F06 代表性回归通过，F03 主体通过。Q10-CONTROL-RETRY 仅收敛终端打印（仍保留完整采集及原有断言），不单独重跑。11078 纳入固定历史 guard，未授权解锁。22个不同实机候选均已有代表性实机证据；不等于全部 Q 完成。下一轮按 Unlock 实施及影响范围选择，不能直接绕过冻结 pin。
+
+## 10. R10 定向补充边界（候选）
+
+[R10 实验计划](../../docs/R10-BOUNDARY-EXPERIMENTS.md)。新增7个实机候选（合计29个，原22个不重复），其中 FOREIGN-FAULT 与 COLD-HELD 需明确 --shared。产品仍固定 M1 c923c60；不实现 Unlock，不制造权威档案，不重置任何历史保护。优先验证实际活跃 QEMU 退出后的等待队列。
+
+    CASES=Q03-NQ-NORMAL,Q03-NQ-FAULT,Q03-PUBLISH-RACE
+    CASES+=,Q04-FOREIGN-FAULT,Q08-LATE-HEARTBEAT
+    CASES+=,Q09-R-DEADLINE,Q06-COLD-HELD
+    bash tests/qualification/run.sh --case "$CASES"
+
+审核最终 CI 和计划后追加 --execute --shared。COLD-HELD 必须为本轮末项；其合法遗留 Held 不自动清除，现有 quiet_shared 将拒绝之后的共享实验，需后续按真实遗留身份审核并明确新窗口。8个延期项仍延期。NQ 原生实测若没有形成实际等待队列，记录 INCONCLUSIVE；不可用已接受连接的关闭冒充 FlushPending 清理证据。

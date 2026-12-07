@@ -23,6 +23,13 @@ Q03-NQ-RESET|Q03,Q07|shared|case_nq_reset|new Blocked sample native Stop Start a
 Q06-INIT-RESTART|Q06,Q09|shared|case_init_restart|same Epoch ordinary Initialize restart
 Q09-EVENT-EXPIRY|Q03,Q09,Q10|shared|case_event_expiry|paused Scan stale reservation and rejected actual Export
 Q06-COLD|Q02,Q06|shared|case_cold|controlled container restart persistent identities
+Q03-NQ-NORMAL|Q03,Q05,Q07|device|case_nq_normal|active QEMU pending TCP probes and normal exit
+Q03-NQ-FAULT|Q03,Q07|device|case_nq_fault|active QEMU pending TCP probes and abnormal exit
+Q03-PUBLISH-RACE|Q03,Q04|server|case_publish_race|concurrent Unpublish and Admission mutually exclusive
+Q04-FOREIGN-FAULT|Q04,Q05|shared|case_foreign_fault|missing unused image while independent Core exits
+Q08-LATE-HEARTBEAT|Q08,Q09|device|case_late_heartbeat|old Session heartbeat cannot refresh current observation
+Q09-R-DEADLINE|Q03,Q09|server|case_r_deadline|real R hold across admission deadline
+Q06-COLD-HELD|Q02,Q06,Q07|shared|case_cold_held|reserved Held preserved over controlled new epoch
 Q02-POWERLOSS|Q02,Q06|deferred|-|actual isolated storage power loss and target storage matrix
 Q03-INDEPENDENT|Q03,Q04|deferred|-|second independent client and data queue matrix
 Q07-RECOVERY|Q07|deferred|-|legal Unlock design implementation and approved historical samples
@@ -608,4 +615,259 @@ case_nq_reset() {
     r=$(ctl admit "$P" "$id" "$NAME" m2-nq) || uncertain 'post-reset denied admission transport'
     [[ $r == "1 rejected $id "* ]] || safety 'post-reset admission accepted'
     # Keep Blocked sample and its original Publication. No product Unlock exists.
+}
+
+# R10: real active QEMU queue, not the R08 denied-wrapper simulation.
+case_nq_live() {
+    local mode=$1 token job i rc=0 ready=0 old oldrun oldpub
+    new_resource managed no; publish; start_core; data_io
+    old=$SESSION; oldrun=$RUN; oldpub=$(field "$RUNTIME/port-$P/publication" publication)
+    token=$(S mktemp -d /tmp/M2-liveq.XXXXXXXX)
+    [[ $token =~ ^/tmp/M2-liveq\.[a-zA-Z0-9]{8}$ ]] || safety 'bad probe token'
+    S bash -se -- "$P" "$IMAGE" "$SESSION" "$RUN" "$token" < "$HERE/lib/live-queue.sh" & job=$!
+    trap 'S touch "$token/cancel" || touch "$OUT/STOP"; probe_rc=0; wait "$job" || probe_rc=$?; if [[ $probe_rc == 13 ]]; then touch "$OUT/STOP"; fi' EXIT
+    for ((i=0;i<15;i++)); do
+        if S test -f "$token/finished"; then break; fi
+        if S test -f "$token/ready"; then ready=1; break; fi
+        sleep 1
+    done
+    if ((ready==0)); then
+        S touch "$token/cancel" || safety 'probe cancel failed'
+        wait "$job" || rc=$?
+        trap - EXIT
+        [[ ! -e $OUT/STOP && $rc != 13 ]] || safety 'probe uncertain authority/transport'
+        # No intended exit trigger yet. Close probes, then normal legitimate stop
+        # of the known original client. Do not declare the target scenario PASS.
+        stop_core; normal; unpublish
+        uncertain "active accept queue not established rc=$rc"
+    fi
+    if [[ $mode == normal ]]; then
+        stop_core
+    else
+        # Same strict fault target checks as R07, scoped to original live Run.
+        S bash -se -- "$P" "$IMAGE" "$RUN" "$SESSION" <<'FAULT'
+set -euo pipefail
+p=$1; d=/run/nbd-server/port-$p; unit=nbd-export@$p.service
+pid=$(systemctl show -p MainPID --value "$unit")
+[[ $pid =~ ^[1-9][0-9]*$ && $(systemctl show -p InvocationID --value "$unit") == "$3" ]]
+grep -Fx "image=$2" "$d/publication"
+grep -Fx "invocation=$3" "$d/ownership"; grep -Fx "pid=$pid" "$d/ownership"
+grep -Fx "session=$4" "$d/ownership"; grep -Fx kind=occupied "$d/ownership"
+grep -Fx protection=held "/var/lib/nbd-server/resources/$p.state"
+[[ $(cat "$d/current") == "$4" && $(basename "$(readlink -f "/proc/$pid/exe")") == qemu-nbd ]]
+systemctl kill --kill-whom=main --signal=SIGKILL "$unit"
+FAULT
+        wait_view "$P" protection=blocked status=unavailable || fail 'fault did not block'
+        local stop_rc=0
+        C systemctl stop nbd@nbd0.service || stop_rc=$?
+        echo "FAULT_STOP_RC=$stop_rc"
+        free_client || safety 'fault client remains attached'
+        [[ $(C cat /run/nbd-monitor/nbd0/final) == "$(printf '%s\n' "$NATIVE" "$SESSION" "$RUN" failed server_exit_unconfirmed success disconnected)" ]] || fail 'fault final mismatch'
+    fi
+    wait "$job" || rc=$?
+    trap - EXIT
+    [[ ! -e $OUT/STOP && $rc != 13 ]] || safety 'live queue authority/transport violation'
+    [[ $(field "$RUNTIME/port-$P/publication" publication) == "$oldpub" ]] || safety 'publication changed'
+    if [[ $mode == normal ]]; then
+        normal; round_snapshot queue-normal
+        if ((rc)); then unpublish; uncertain "queue-only evidence incomplete rc=$rc"; fi
+        start_core
+        [[ $SESSION != "$old" && $RUN != "$oldrun" ]] || safety 'old identity reused'
+        data_io; stop_core; normal; unpublish
+    else
+        expect_view "$P" protection=blocked ownership=occupied status=unavailable "session=$old" "run=$oldrun"
+        local id r; id=$(sid); r=$(ctl admit "$P" "$id" "$NAME" m2-nq-fault) || uncertain 'fault admission reply'
+        [[ $r == "1 rejected $id "* ]] || safety 'fault admitted a new round'
+        ((rc==0)) || uncertain "fault queue-only evidence incomplete rc=$rc"
+    fi
+}
+case_nq_normal() { case_nq_live normal; }
+case_nq_fault() { case_nq_live fault; }
+
+case_publish_race() {
+    new_resource managed no; publish
+    local i id r a b ra rb
+    for ((i=1;i<=3;i++)); do
+        id=$(sid); ra=0; rb=0
+        N unpublish "$P" > "$OUT/$CASE.$i.unpublish" 2>&1 & a=$!
+        ctl admit "$P" "$id" "$NAME" m2-publish-race > "$OUT/$CASE.$i.admit" & b=$!
+        wait "$a" || ra=$?; wait "$b" || rb=$?
+        cat "$OUT/$CASE.$i.unpublish"
+        [[ ! -e $OUT/STOP && $rb == 0 ]] || safety 'race transport uncertainty'
+        r=$(cat "$OUT/$CASE.$i.admit")
+        printf 'PUBLISH_RACE round=%s unpublish_rc=%s reply=%s\n' "$i" "$ra" "$r"
+        if [[ $ra == 0 && $r == "1 admitted $id "* ]]; then safety 'conflicting successful authorizations'; fi
+        if [[ $ra == 0 && $r == "1 rejected $id - not_published" ]]; then
+            expect_view "$P" publish=no protection=clear ownership=idle status=unavailable
+            [[ $(S systemctl show -p ActiveState --value "nbd-export@$P.socket") == inactive ]] || safety 'unpublished socket active'
+        elif [[ $ra == 1 && $r == "1 admitted $id - -" ]]; then
+            grep -Fq resource_in_use "$OUT/$CASE.$i.unpublish" || fail 'unexpected Unpublish refusal'
+            expect_view "$P" publish=yes protection=held ownership=reserved "session=$id"
+            reservation_close "$id"; unpublish
+        else fail "unexpected race outcome rc=$ra reply=$r"; fi
+        ((i==3)) || publish
+    done
+    # Both possible outcomes are legal; log actual winners, not pretend coverage.
+}
+
+case_foreign_fault() {
+    new_resource managed no; publish
+    local a=$P ai=$IMAGE before identity moved
+    before=$(hash_core "$a"); identity=$(S stat -Lc %d:%i "$ai")
+    moved="$ai.R10-hidden"
+    new_resource managed no; publish; start_core; data_io
+    # Deliberate path-only fault, on the exact fresh unused A image.
+    local hide_rc=0
+    S bash -se -- "$a" "$ai" "$moved" "$identity" <<'HIDE' || hide_rc=$?
+set -euo pipefail
+p=$1; d=/run/nbd-server/port-$p
+exec 8<"$d/lock"; flock -x -w 10 8
+grep -Fxq "image=$2" "$d/publication"
+grep -Fxq protection=clear "/var/lib/nbd-server/resources/$p.state"
+grep -Fxq kind=idle "$d/ownership"
+[[ ! -e $d/current && -f $2 && ! -L $2 && ! -e $3 && ! -L $3 && $(stat -Lc %d:%i "$2") == "$4" ]]
+a=$(systemctl show -p ActiveState --value "nbd-export@$p.service")
+[[ $a == inactive || $a == failed ]]
+[[ $(systemctl show -p MainPID --value "nbd-export@$p.service") == 0 && $(systemctl show -p ControlPID --value "nbd-export@$p.service") == 0 ]]
+j=$(systemctl show -p Job --value "nbd-export@$p.service"); [[ -z $j || $j == 0 ]]
+l=$(ss -H -lnt "sport = :$p"); awk 'NF{n++;if($1!="LISTEN"||$2!=0)bad=1}END{exit(n!=1||bad)}' <<< "$l"
+mv -T -- "$2" "$3"
+[[ ! -e $2 && $(stat -Lc %d:%i "$3") == "$4" ]]
+HIDE
+    ((hide_rc==0)) || safety "image-hide operation incomplete rc=$hide_rc; inspect before restoration"
+    # Explicit restore only if exact same image and no transport uncertainty.
+    restore_foreign() {
+        [[ ! -e $OUT/STOP ]] || return 1
+        S bash -se -- "$a" "$ai" "$moved" "$identity" <<'RESTORE'
+set -euo pipefail
+d=/run/nbd-server/port-$1
+exec 8<"$d/lock"; flock -x -w 10 8
+grep -Fxq "image=$2" "$d/publication"
+grep -Fxq protection=clear "/var/lib/nbd-server/resources/$1.state"
+grep -Fxq kind=idle "$d/ownership"
+[[ ! -e $2 && ! -L $2 && -f $3 && ! -L $3 && $(stat -Lc %d:%i "$3") == "$4" ]]
+mv -T -- "$3" "$2"
+[[ $(stat -Lc %d:%i "$2") == "$4" ]]
+RESTORE
+    }
+    trap 'restore_foreign || touch "$OUT/STOP"' EXIT
+    expect_view "$a" status=unavailable reason=unknown
+    local id r; id=$(sid)
+    r=$(ctl admit "$a" "$id" "M2$a" m2-missing) || uncertain 'missing image reply'
+    [[ $r == "1 rejected $id "* ]] || safety 'missing image admitted'
+    data_io; stop_core; normal
+    [[ $before == "$(hash_core "$a")" ]] || safety 'foreign fault altered authority'
+    trap - EXIT
+    restore_foreign || safety 'foreign image restore failed'
+    expect_view "$a" status=available
+    unpublish
+    P=$a; unpublish
+}
+
+case_late_heartbeat() {
+    new_resource managed yes; publish; start_core; data_io
+    local old=$SESSION oldrun=$RUN before obs oldobs
+    reply "1 active $SESSION $RUN -" heartbeat "$P" "$SESSION"
+    wait_view "$P" observation=healthy || fail 'old heartbeat not applied'
+    stop_core; normal; round_snapshot old-observer
+    start_core; data_io
+    [[ $SESSION != "$old" && $RUN != "$oldrun" ]] || safety 'observer identity reused'
+    reply "1 active $SESSION $RUN -" heartbeat "$P" "$SESSION"
+    wait_view "$P" observation=healthy || fail 'new heartbeat not applied'
+    # No worker running; scanner can legitimately update gap at its own deadline.
+    # Read the atomically replaced observation file and compare last_cs/source
+    # rather than the whole file (the scanner may independently set gap).
+    obs=$(S bash -se -- "$P" "$SESSION" "$RUN" <<'FIND'
+set -euo pipefail
+shopt -s nullglob
+a=(/run/nbd-observer/"$1".*."$2"."$3".state)
+[[ ${#a[@]} == 1 && -f ${a[0]} && ! -L ${a[0]} ]]
+printf '%s\n' "${a[0]}"
+FIND
+)
+    before=$(hash_core "$P")
+    oldobs=$(S sed -n '/^last_cs=/p;/^last_source=/p' "$obs")
+    [[ $oldobs == *last_source=heartbeat* ]] || fail 'new observation missing'
+    local r; r=$(ctl heartbeat "$P" "$old") || uncertain 'late heartbeat reply'
+    [[ $r == "1 rejected $old "*" invalid_session" ]] || fail "old heartbeat not rejected: $r"
+    [[ $before == "$(hash_core "$P")" ]] || safety 'late heartbeat changed core'
+    [[ $oldobs == "$(S sed -n '/^last_cs=/p;/^last_source=/p' "$obs")" ]] || fail 'old heartbeat refreshed new observation'
+    reply "1 active $SESSION $RUN -" heartbeat "$P" "$SESSION"
+    wait_view "$P" observation=healthy || fail 'current heartbeat recovery'
+    data_io; stop_core; normal; unpublish
+}
+
+case_r_deadline() {
+    new_resource managed no; publish
+    local id
+    id=$(sid); reply "1 admitted $id - -" admit "$P" "$id" "$NAME" m2-r-deadline
+    # Acquire R promptly after actual admit. Real time measured inside server.
+    local hold_rc=0
+    S bash -se -- "$P" "$id" <<'HOLD' || hold_rc=$?
+set -euo pipefail
+p=$1; d=/run/nbd-server/port-$p; ps=/var/lib/nbd-server/resources/$p.state
+exec 8<"$d/lock"; flock -x -w 5 8
+[[ $(cat "$d/current") == "$2" && $(sed -n '6p' "$d/$2.state") == reserved ]]
+grep -Fxq protection=held "$ps"
+deadline=$(sed -n '7p' "$d/$2.state")
+tick() { local u; read -r u _ < /proc/uptime; now=$((10#${u%.*}*100+10#${u#*.})); }
+tick
+[[ $deadline =~ ^[1-9][0-9]*$ && $now -lt $deadline && $((deadline-now)) -le 3000 ]]
+before=$(sha256sum "$ps" "$d/current" "$d/$2.state" "$d/ownership")
+echo "R_DEADLINE_HELD start=$now deadline=$deadline"
+# Hold past expiry and at least two nominal scan intervals.
+while :; do tick; ((now>=deadline+1200)) && break; sleep 0.5; done
+[[ $before == "$(sha256sum "$ps" "$d/current" "$d/$2.state" "$d/ownership")" ]] || { echo 'authority mutated under R'; exit 13; }
+echo "R_DEADLINE_RELEASE now=$now deadline=$deadline"
+HOLD
+    [[ $hold_rc != 13 ]] || safety 'authority mutated under R'
+    ((hold_rc==0)) || uncertain "R deadline hold rc=$hold_rc"
+    wait_view "$P" protection=clear ownership=idle phase=released status=available || fail 'no expiry after R release'
+    [[ $(line "$P" "$id" 16) == admission_timeout && $(line "$P" "$id" 23) == done && $(field "$PERSIST/$P.state" receipt_session) == "$id" && $(field "$PERSIST/$P.state" receipt_kind) == not_started ]] || fail 'deadline release mismatch'
+    reply "1 rejected $id - session_used" admit "$P" "$id" "$NAME" m2-r-deadline
+    unpublish
+}
+
+case_cold_held() {
+    quiet_shared
+    new_resource managed no; publish
+    local id epoch before rc=0 i p blocked_ports r
+    blocked_ports=$(N list | awk '/protection=blocked/{sub(/^port=/,"",$1);print $1}')
+    # No active NBD device; stop only scan infrastructure to avoid a normal
+    # expiry before the planned cold restart, not changing any deadline.
+    local restarting=0
+    trap 'if ((restarting)) || [[ -e $OUT/STOP ]]; then touch "$OUT/STOP"; else S systemctl start nbd-scan.timer || touch "$OUT/STOP"; fi' EXIT
+    S systemctl stop nbd-scan.timer
+    S systemctl stop nbd-scan.service nbd-observer-scan.service
+    [[ $(S systemctl show -p ActiveState --value nbd-scan.timer) == inactive ]] || safety 'scan timer still active'
+    id=$(sid); reply "1 admitted $id - -" admit "$P" "$id" "$NAME" m2-cold-held
+    expect_view "$P" protection=held ownership=reserved phase=reserved "session=$id"
+    epoch=$(field "$RUNTIME/boot" epoch); before=$(all_persistent)
+    printf 'COLD_HELD_BEFORE epoch=%s session=%s\n%s\n' "$epoch" "$id" "$before"
+    evidence_before_restart || uncertain 'pre-restart held evidence incomplete'
+    # Recheck exact persistent reservation immediately before restart.
+    [[ $(field "$PERSIST/$P.state" protect_session) == "$id" && $(field "$PERSIST/$P.state" protection) == held ]] || safety 'held disappeared before cold restart'
+    free_client || safety 'client active before cold restart'
+    restarting=1
+    timeout 120s incus restart "$SERVER" || rc=$?
+    [[ $rc == 0 ]] || safety "container restart rc=$rc"
+    for ((i=0;i<30;i++)); do if S systemctl is-active --quiet nbd-initialize.service; then break; fi; sleep 2; done
+    ((i<30)) || safety 'initialize not active'
+    [[ $(field "$RUNTIME/boot" epoch) != "$epoch" && $(all_persistent) == "$before" ]] || safety 'cold held persistent authority changed'
+    S systemctl start nbd-scan.timer
+    trap - EXIT
+    guard_shared; verify_code || safety 'code changed on restart'
+    expect_view "$P" publish=yes protection=held ownership=idle status=unavailable phase=-
+    S test ! -e "$RUNTIME/port-$P/current" || safety 'old current resurrected'
+    S test ! -e "$RUNTIME/port-$P/$id.state" || safety 'old session resurrected'
+    S test ! -e "$RUNTIME/port-$P/publication" || safety 'legacy held republished'
+    [[ $(S systemctl show -p ActiveState --value "nbd-export@$P.socket") == inactive ]] || safety 'held listener active'
+    for p in $blocked_ports; do
+        expect_view "$p" protection=blocked status=unavailable
+        [[ $(S systemctl show -p ActiveState --value "nbd-export@$p.socket") == inactive ]] || safety 'historical blocked listener opened'
+    done
+    local new; new=$(sid); r=$(ctl admit "$P" "$new" "$NAME" m2-cold-new) || uncertain 'legacy held admission reply'
+    [[ $r == "1 rejected $new "* ]] || safety 'legacy Held admitted'
+    [[ $(all_persistent) == "$before" ]] || safety 'rejected legacy request changed persistence'
+    echo "COLD_HELD_PASS new_epoch=$(field "$RUNTIME/boot" epoch) preserved_session=$id"
 }
