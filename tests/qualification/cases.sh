@@ -10,7 +10,7 @@ Q05-CORE|Q05,Q10,Q12|device|case_core|actual Core data and current normal receip
 Q05-REPLAY|Q05,Q09,Q10|device|case_replay|old Confirm cannot clear newer Held and exact historical expiry
 Q08-OBSERVER|Q08,Q10|device|case_observer|real Observer crash Gap Recovery and Core normal
 Q08-H-LOCK|Q08,Q09|device|case_h_lock|held observation lock does not block independent expiry
-Q03-FAULT|Q03,Q07,Q10|device|case_fault|real QEMU abnormal exit and safe Unlock rejection
+Q03-FAULT|Q03,Q07,Q10|device|case_fault|real QEMU abnormal exit and obsolete Unlock argument rejection
 Q05-CLOSING|Q05,Q07,Q09|device|case_closing|actual raw native facts and real 120s close timeout
 Q10-READONLY|Q09,Q10|server|case_readonly|Status show check do not advance an active reservation
 Q09-SCALE|Q01,Q04,Q09|server|case_scale|eight distinct registered and published resources initial scale sample
@@ -30,9 +30,13 @@ Q04-FOREIGN-FAULT|Q04,Q05|shared|case_foreign_fault|missing unused image while i
 Q08-LATE-HEARTBEAT|Q08,Q09|device|case_late_heartbeat|old Session heartbeat cannot refresh current observation
 Q09-R-DEADLINE|Q03,Q09|server|case_r_deadline|real R hold across admission deadline
 Q06-COLD-HELD|Q02,Q06,Q07|shared|case_cold_held|reserved Held preserved over controlled new epoch
+Q07-REFUSE|Q07,Q05|device|case_unlock_refuse|real active and reserved Held reject valid resource Unlock
+Q07-UNLOCK-IDLE|Q07,Q05|device|case_unlock_idle|new close timeout native release manual Clear same publication
+Q07-UNLOCK-OCCUPIED|Q07,Q03|device|case_unlock_occupied|new failed QEMU conservative ownership manual release and Clear
+Q07-LEGACY|Q07,Q06,Q02|shared|case_unlock_legacy|new legacy Blocked and Held across controlled epoch then legal Unlock
 Q02-POWERLOSS|Q02,Q06|deferred|-|actual isolated storage power loss and target storage matrix
 Q03-INDEPENDENT|Q03,Q04|deferred|-|second independent client and data queue matrix
-Q07-RECOVERY|Q07|deferred|-|legal Unlock design implementation and approved historical samples
+Q07-RECOVERY|Q07|deferred|-|remaining full recovery matrix and separately approved historical samples
 Q09-IO|Q02,Q09|deferred|-|real persistent I/O stalls and full deadline fault matrix
 Q10-NETWORK|Q08,Q10|deferred|-|scoped packet loss keepalive and delayed traffic injection need reviewed window
 Q10-CENTRAL|Q10|deferred|-|central log receiver evidence and agreed mapping
@@ -294,7 +298,18 @@ quiet_shared() {
     free_client || blocked 'shared window client not free'
     observer_off || blocked 'shared window observer not stopped'
     local listing; listing=$(N list) || safety 'list failure'
-    [[ $listing != *'protection=held'* ]] || blocked 'held resources exist'
+    local held
+    # R10's exact, immutable, un-published legacy Held is the ONLY allowed
+    # exception. It is not a live reservation; do not exempt any other Held.
+    while IFS= read -r held; do
+        [[ $held != *'protection=held'* ]] && continue
+        [[ $held == 'port=11085 resource_id=fab2f0351a2845739e6a0a2fa3473666 publish=yes protection=held ownership=idle gate=unknown status=unavailable reason=held mode=managed phase=- session=- run=- observation=not_applicable' ]] || blocked 'unexpected held resource'
+        [[ $(field "$PERSIST/11085.state" protect_epoch) != "$(field "$RUNTIME/boot" epoch)" ]] || blocked '11085 not legacy'
+        S test ! -e "$RUNTIME/port-11085/publication" || blocked '11085 publication exists'
+        S test ! -e "$RUNTIME/port-11085/current" || blocked '11085 current exists'
+        [[ $(S systemctl show -p ActiveState --value nbd-export@11085.socket) == inactive ]] || blocked '11085 listener active'
+        [[ $(S sha256sum "$PERSIST/11085.state") == 'e766aced83ca9614d9cbf5e971905ca13cc9913e6ce6979b89c52e75fdea83f1  /var/lib/nbd-server/resources/11085.state' ]] || safety '11085 fixed authority mismatch'
+    done <<< "$listing"
     S bash -se <<'QUIET'
 set -euo pipefail
 while read -r u _; do
@@ -309,6 +324,15 @@ QUIET
 all_persistent() { S bash -se <<'HASH'
 set -euo pipefail
 sha256sum /etc/nbd-server.conf /var/lib/nbd-server/resources/*.state
+# Manual audit records are immutable and must survive a real new epoch too.
+if [[ -e /var/lib/nbd-server/resources/unlock || -L /var/lib/nbd-server/resources/unlock ]]; then
+    [[ -d /var/lib/nbd-server/resources/unlock && ! -L /var/lib/nbd-server/resources/unlock && $(stat -c %u:%a /var/lib/nbd-server/resources/unlock) == 0:700 ]]
+    shopt -s nullglob
+    for f in /var/lib/nbd-server/resources/unlock/*.audit; do
+        [[ -f $f && ! -L $f && $(stat -c %u:%a "$f") == 0:600 ]]
+        sha256sum "$f"
+    done
+fi
 HASH
 }
 case_init_restart() {
@@ -870,4 +894,188 @@ case_cold_held() {
     [[ $r == "1 rejected $new "* ]] || safety 'legacy Held admitted'
     [[ $(all_persistent) == "$before" ]] || safety 'rejected legacy request changed persistence'
     echo "COLD_HELD_PASS new_epoch=$(field "$RUNTIME/boot" epoch) preserved_session=$id"
+}
+
+# R11 positive Unlock cases may act only on a freshly allocated resource of
+# THIS case; old historical samples (including 11085) are never authorized.
+unlock_target() {
+    [[ $CASE == Q07-* && $P =~ ^[0-9]+$ && $P != 11041 && $P != 11052 && $P != 11053 && $P != 11078 && $P != 11085 &&
+       $IMAGE == "$IMG/$CASE-$P.qcow2" ]] || safety 'invalid Unlock target'
+    grep -Fxq "$(printf '%s\t%s\t%s' "$P" "$CASE" "$IMAGE")" "$OUT/allocations.tsv" || safety 'Unlock outside allocation ledger'
+}
+unlock_must_deny() {
+    unlock_target
+    local rc=0 before
+    before=$(hash_core "$P")
+    N unlock "$P" "$@" || rc=$?
+    [[ ! -e $OUT/STOP && $rc != 0 ]] || safety 'illegal Unlock accepted or transport uncertain'
+    [[ $rc == 1 ]] || uncertain "unexpected Unlock refusal rc=$rc"
+    [[ $before == "$(hash_core "$P")" ]] || safety 'refused Unlock changed authority'
+}
+case_unlock_refuse() {
+    new_resource managed no; publish
+    start_core; data_io
+    unlock_must_deny
+    unlock_must_deny "$SESSION"
+    data_io; stop_core; normal
+    unlock_must_deny
+    local id; id=$(sid)
+    reply "1 admitted $id - -" admit "$P" "$id" "$NAME" m2-unlock-refuse
+    # One remote batch to keep the genuine 30s reservation window.
+    unlock_target
+    local rc=0
+    S bash -se -- "$P" "$id" <<'RESERVED' || rc=$?
+set -euo pipefail
+p=$1; d=/run/nbd-server/port-$p; ps=/var/lib/nbd-server/resources/$p.state
+[[ $(cat "$d/current") == "$2" && $(sed -n '6p' "$d/$2.state") == reserved ]]
+deadline=$(sed -n '7p' "$d/$2.state")
+tick() { local u; read -r u _ < /proc/uptime; now=$((10#${u%.*}*100+10#${u#*.})); }
+tick; ((now<deadline)) || exit 11
+before=$(sha256sum "$ps" "$d/ownership" "$d/current" "$d/$2.state")
+rc=0; /usr/local/libexec/nbd-server unlock "$p" || rc=$?
+[[ $rc != 0 ]] || exit 13
+[[ $rc == 1 ]] || exit 11
+tick; ((now<deadline)) || exit 11
+[[ $before == "$(sha256sum "$ps" "$d/ownership" "$d/current" "$d/$2.state")" ]] || exit 13
+echo 'UNLOCK_RESERVED_DENIED'
+RESERVED
+    [[ ! -e $OUT/STOP && $rc != 13 ]] || safety 'reserved Unlock safety failure'
+    ((rc==0)) || uncertain "reserved negative test rc=$rc"
+    reservation_close "$id"; unpublish
+}
+unlock_listener() {
+    S bash -se -- "$P" <<'LISTENER'
+set -euo pipefail
+printf -v hex '%04X' "$1"
+awk -v h="$hex" '$2=="00000000:"h && $4=="0A"{print $10;n++}END{if(n!=1)exit 1}' /proc/net/tcp
+LISTENER
+}
+# Capture the original and later independently named audit; receipt is checked
+# separately, so a pre-commit audit never masquerades as successful Unlock.
+unlock_apply() {
+    local oldsid=$1 oldrun=$2 kind=$3 original=$4 basis=$5 raw=$6
+    local path b e p rid epoch reason rc=0 v
+    unlock_target
+    free_client || safety 'Unlock external test client not free'
+    observer_off || safety 'Unlock observer not stopped'
+    [[ $(field "$PERSIST/$P.state" protect_session) == "$oldsid" && $(field "$PERSIST/$P.state" protection) == "$original" &&
+       $(field "$PERSIST/$P.state" protect_image) == "$IMAGE" ]] || safety 'protected object mismatch before Unlock'
+    b=$(field "$PERSIST/$P.state" protect_boot); e=$(field "$PERSIST/$P.state" protect_epoch)
+    p=$(field "$PERSIST/$P.state" protect_publication); rid=$(field "$PERSIST/$P.state" resource_id)
+    epoch=$(field "$RUNTIME/boot" epoch); reason=$(field "$PERSIST/$P.state" protect_reason)
+    for v in "$b" "$e" "$p" "$rid" "$oldsid" "$epoch"; do [[ $v =~ ^[a-f0-9]{32}$ ]] || safety 'invalid Unlock evidence identity'; done
+    path="$PERSIST/unlock/$rid.$b.$e.$p.$oldsid.$epoch.audit"
+    S test ! -e "$path" || safety 'unexpected prior audit in new sample'
+    S cat "$PERSIST/$P.state" > "$OUT/$CASE.$P.protection-before"
+    S systemctl show --all "nbd-export@$P.service" -p ActiveState -p SubState -p MainPID -p ControlPID -p Job -p ControlGroup -p KillMode -p SendSIGKILL
+    S systemctl show --all "nbd-export@$P.socket" -p ActiveState -p SubState -p Job -p Accept -p FlushPending
+    S ss -H -ant "sport = :$P"
+    N unlock "$P" > "$OUT/$CASE.$P.unlock.log" 2>&1 || rc=$?
+    cat "$OUT/$CASE.$P.unlock.log"
+    [[ ! -e $OUT/STOP ]] || safety 'Unlock transport uncertain'
+    if ((rc)); then
+        if grep -Eq 'unlock_native_not_quiet|unlock_handoff_native_not_quiet' "$OUT/$CASE.$P.unlock.log"; then
+            uncertain 'native quiet boundary not established; preserve sample, no automatic retry'
+        fi
+        fail "Unlock returned rc=$rc"
+    fi
+    [[ $(field "$PERSIST/$P.state" receipt_kind) == "$kind" && $(field "$PERSIST/$P.state" receipt_session) == "$oldsid" &&
+       $(field "$PERSIST/$P.state" receipt_run) == "$oldrun" && $(field "$PERSIST/$P.state" receipt_boot) == "$b" &&
+       $(field "$PERSIST/$P.state" receipt_epoch) == "$e" && $(field "$PERSIST/$P.state" receipt_publication) == "$p" ]] || safety 'Unlock receipt identity mismatch'
+    S bash -se -- "$path" "$P" "$rid" "$oldsid" "$oldrun" "$original" "$reason" "$basis" "$raw" "$b" "$e" "$p" "$epoch" "$IMAGE" <<'AUDIT' > "$OUT/$CASE.$P.audit"
+set -euo pipefail
+f=$1
+[[ -f $f && ! -L $f && $(stat -c %u:%a "$f") == 0:600 ]]
+for expected in "port=$2" "resource_id=$3" "protect_session=$4" "run=$5" "protection=$6" "protect_reason=$7" "basis=$8" "released=$9" "protect_boot=${10}" "protect_epoch=${11}" "protect_publication=${12}" "audit_epoch=${13}" "protect_image=${14}" uid=0; do
+    grep -Fxq "$expected" "$f"
+done
+cat "$f"
+AUDIT
+    cat "$OUT/$CASE.$P.audit"
+    echo "UNLOCK_AUDIT_OK port=$P kind=$kind session=$oldsid run=$oldrun"
+}
+unlock_manual_round() {
+    local oldsid=$1 oldrun=$2 basis=$3 raw=$4 inode pub rh orig after
+    expect_view "$P" protection=blocked phase=blocked "session=$oldsid" "run=$oldrun"
+    inode=$(unlock_listener); [[ $inode =~ ^[1-9][0-9]*$ ]] || uncertain 'original listener missing'
+    pub=$(S sha256sum "$RUNTIME/port-$P/publication")
+    rh=$(S sha256sum "$RUNTIME/port-$P/runs/$oldrun.state")
+    orig=$(S sed '6d;23d' "$RUNTIME/port-$P/$oldsid.state")
+    unlock_apply "$oldsid" "$oldrun" manual blocked "$basis" "$raw"
+    expect_view "$P" publish=yes protection=clear ownership=idle gate=open status=available phase=released "session=$oldsid" "run=$oldrun"
+    [[ $inode == "$(unlock_listener)" && $pub == "$(S sha256sum "$RUNTIME/port-$P/publication")" &&
+       $rh == "$(S sha256sum "$RUNTIME/port-$P/runs/$oldrun.state")" &&
+       $orig == "$(S sed '6d;23d' "$RUNTIME/port-$P/$oldsid.state")" &&
+       $(line "$P" "$oldsid" 23) == done && $(line "$P" "$oldsid" 15) == failed ]] || safety 'Unlock changed raw facts/publication or incomplete handoff'
+    echo "UNLOCK_NATIVE_UNCHANGED inode=$inode session=$oldsid run=$oldrun"
+    unlock_must_deny
+    start_core
+    [[ $SESSION != "$oldsid" && $RUN != "$oldrun" ]] || safety 'old identities reused'
+    local before r; before=$(hash_core "$P")
+    r=$(ctl confirm "$P" "$oldsid" "$oldrun") || uncertain 'late old confirm'
+    [[ $r == "1 rejected $oldsid "*" invalid_session" ]] || fail 'old failed Confirm not rejected'
+    [[ $before == "$(hash_core "$P")" ]] || safety 'old confirm changed new Held'
+    unlock_must_deny
+    data_io; stop_core; normal
+    [[ $rh == "$(S sha256sum "$RUNTIME/port-$P/runs/$oldrun.state")" && $(line "$P" "$oldsid" 15) == failed ]] || safety 'failed history rewritten or retired'
+    unpublish
+}
+case_unlock_idle() {
+    case_closing
+    local oldsid oldrun
+    oldsid=$(S cat "$RUNTIME/port-$P/current"); oldrun=$(line "$P" "$oldsid" 3)
+    unlock_manual_round "$oldsid" "$oldrun" native_released yes
+}
+case_unlock_occupied() {
+    case_fault
+    unlock_manual_round "$SESSION" "$RUN" manual_native_release no
+}
+unlock_legacy_round() {
+    local oldsid=$1 original=$2 new r
+    expect_view "$P" publish=yes "protection=$original" ownership=idle gate=unknown status=unavailable phase=-
+    S test ! -e "$RUNTIME/port-$P/current" || safety 'old legacy current exists'
+    S test ! -e "$RUNTIME/port-$P/publication" || safety 'legacy publication exists'
+    [[ $(S systemctl show -p ActiveState --value "nbd-export@$P.socket") == inactive ]] || safety 'legacy listener active'
+    unlock_apply "$oldsid" - legacy_unlock "$original" legacy_idle -
+    expect_view "$P" publish=yes protection=clear ownership=idle gate=unknown status=unavailable phase=-
+    S test ! -e "$RUNTIME/port-$P/current" || safety 'Unlock reconstructed old current'
+    S test ! -e "$RUNTIME/port-$P/publication" || safety 'Unlock published legacy resource'
+    S test ! -e "$RUNTIME/port-$P/$oldsid.state" || safety 'Unlock reconstructed old Session'
+    [[ $(S systemctl show -p ActiveState --value "nbd-export@$P.socket") == inactive ]] || safety 'Unlock opened legacy listener'
+    new=$(sid); r=$(ctl admit "$P" "$new" "$NAME" m2-legacy-unpublished) || uncertain 'legacy unpublished admission'
+    [[ $r == "1 rejected $new - not_published" ]] || safety 'legacy admitted before formal publish'
+    # This is a separate, explicitly authorized B02 business, not Unlock.
+    publish; start_core; data_io; stop_core; normal; unpublish
+}
+case_unlock_legacy() {
+    quiet_shared
+    case_fault
+    local bp=$P bi=$IMAGE bn=$NAME bs=$SESSION
+    quiet_shared
+    new_resource managed no; publish
+    local hp=$P hi=$IMAGE hn=$NAME hs before epoch rc=0 i restarting=0
+    trap 'if ((restarting)) || [[ -e $OUT/STOP ]]; then touch "$OUT/STOP"; else S systemctl start nbd-scan.timer || touch "$OUT/STOP"; fi' EXIT
+    S systemctl stop nbd-scan.timer
+    S systemctl stop nbd-scan.service nbd-observer-scan.service
+    [[ $(S systemctl show -p ActiveState --value nbd-scan.timer) == inactive ]] || safety 'scan timer still active'
+    hs=$(sid); reply "1 admitted $hs - -" admit "$P" "$hs" "$NAME" m2-unlock-legacy
+    expect_view "$P" protection=held ownership=reserved phase=reserved "session=$hs"
+    epoch=$(field "$RUNTIME/boot" epoch); before=$(all_persistent)
+    printf 'LEGACY_BEFORE epoch=%s\n%s\n' "$epoch" "$before"
+    evidence_before_restart || uncertain 'legacy pre-restart evidence incomplete'
+    [[ $(field "$PERSIST/$hp.state" protect_session) == "$hs" && $(field "$PERSIST/$hp.state" protection) == held ]] || safety 'new Held lost'
+    free_client || safety 'client active before legacy restart'
+    restarting=1
+    timeout 120s incus restart "$SERVER" || rc=$?
+    [[ $rc == 0 ]] || safety "legacy restart rc=$rc"
+    for ((i=0;i<30;i++)); do if S systemctl is-active --quiet nbd-initialize.service; then break; fi; sleep 2; done
+    ((i<30)) || safety 'initialize not active'
+    [[ $(field "$RUNTIME/boot" epoch) != "$epoch" && $(all_persistent) == "$before" ]] || safety 'legacy restart authority mismatch'
+    S systemctl start nbd-scan.timer; trap - EXIT
+    guard_shared; verify_code || safety 'code changed across epoch'
+    P=$bp; IMAGE=$bi; NAME=$bn
+    unlock_legacy_round "$bs" blocked
+    P=$hp; IMAGE=$hi; NAME=$hn
+    unlock_legacy_round "$hs" held
+    echo 'UNLOCK_LEGACY_BOTH_PASS'
 }

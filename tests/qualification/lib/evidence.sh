@@ -40,6 +40,17 @@ while (($#)); do
     for f in /var/lib/nbd-server/resources/"$p".state /run/nbd-server/port-"$p"/publication /run/nbd-server/port-"$p"/ownership /run/nbd-server/port-"$p"/current; do
         [[ -e $f || -L $f ]] || printf 'ABSENT %s\n' "$f"
     done
+    # Historical manual review evidence is not a protection authority.
+    if [[ -e /var/lib/nbd-server/resources/unlock || -L /var/lib/nbd-server/resources/unlock ]]; then
+        if [[ ! -d /var/lib/nbd-server/resources/unlock || -L /var/lib/nbd-server/resources/unlock || $(stat -c %u:%a /var/lib/nbd-server/resources/unlock) != 0:700 ]]; then port_bad=1
+        else
+            for f in /var/lib/nbd-server/resources/unlock/*.audit; do
+                [[ -e $f || -L $f ]] || continue
+                if [[ ! -f $f || -L $f || $(stat -c %u:%a "$f") != 0:600 ]]; then port_bad=1; continue; fi
+                if grep -Fxq "port=$p" "$f"; then printf '%s\n' "--- $f"; cat "$f" || port_bad=1; else [[ $? == 1 ]] || port_bad=1; fi
+            done
+        fi
+    fi
     systemctl show "nbd-export@$p.service" "nbd-export@$p.socket" -p Id -p ActiveState -p SubState -p Result -p InvocationID -p MainPID -p ControlPID || port_bad=1
     units+=(-u "nbd-export@$p.service" -u "nbd-export@$p.socket")
     if ((port_bad)); then bad=1; else printf 'EVIDENCE_PORT_OK %s\n' "$p"; fi

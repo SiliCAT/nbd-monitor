@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Fixed L1 only. No environment override of addresses, production paths or product.
-readonly PRODUCT=c923c60050e419240ae24e6c3dd7ecede2d3fcac
+readonly PRODUCT=b72dc699430b870bc46cbc18933e64ab2e6c4360
 readonly SERVER=ct:nbd-test-r04 CLIENT=silicat@172.16.16.190 DATA=172.19.19.38
 readonly HIST=/srv/images.nbd/R04.E9t3Ymh1 SIZE=134217728
 readonly SRV=/usr/local/libexec/nbd-server CLI=/usr/local/libexec/nbd-monitor
@@ -63,15 +63,15 @@ for p in {10930..10937} 11041 11052 11053 11078 11085; do sha256sum "/var/lib/nb
 HASH
 }
 verify_code() {
-    local f expected actual
+    local f expected actual candidate=${1:-$PRODUCT}
     while IFS= read -r f; do
         [[ $f != server/etc/nbd-server.conf ]] || continue
-        expected=$(git show "$PRODUCT:$f" | sha256sum); expected=${expected%% *}
+        expected=$(git show "$candidate:$f" | sha256sum); expected=${expected%% *}
         actual=$(S sha256sum "/${f#server/}"); actual=${actual%% *}
         [[ $actual == "$expected" && $(S stat -c %u:%g "/${f#server/}") == 0:0 ]] || return 1
-    done < <(git ls-tree -r --name-only "$PRODUCT" server/)
+    done < <(git ls-tree -r --name-only "$candidate" server/)
     for f in etc/nbd-monitor.conf usr/local/libexec/nbd-monitor etc/systemd/system/nbd@.service.d/monitor.conf etc/systemd/system/nbd@.service.d/timeout.conf etc/systemd/system/nbd-monitor@.service; do
-        expected=$(git show "$PRODUCT:client/$f" | sha256sum); expected=${expected%% *}
+        expected=$(git show "$candidate:client/$f" | sha256sum); expected=${expected%% *}
         actual=$(C sha256sum "/$f"); actual=${actual%% *}
         [[ $actual == "$expected" && $(C stat -c %u:%g "/$f") == 0:0 ]] || return 1
     done
@@ -174,7 +174,7 @@ while read -r u _; do
     a=$(systemctl show -p ActiveState --value "$u"); [[ $a == inactive || $a == failed ]]
 done < <(systemctl list-units --all --plain --no-legend 'nbd@*.service' 'nbd-monitor@*.service')
 TOOLS
-    verify_code || die 'installed file hash mismatch'
+    verify_code "${1:-$PRODUCT}" || die 'installed file hash mismatch'
     inventory || die 'registry baseline mismatch'
     for p in {10930..10934}; do view "$p" publish=no protection=clear ownership=idle || die "historical port $p changed"; done
     for p in {10935..10937}; do view "$p" publish=yes protection=blocked ownership=idle status=unavailable || die "historical protection $p changed"; done

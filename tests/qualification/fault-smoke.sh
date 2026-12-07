@@ -342,6 +342,9 @@ case_unlock_refusals() {
     blocked_fixture
     local before; before=$(sha256sum "$p" "$d/ownership" "$d/publication" "$d/$sid.state" "$d/runs/$run.state")
     reject unlock_cmd "$sid"
+    local nonroot_rc=0
+    runuser -u nobody -- "$srv" unlock 10921 > "$tmp/nonroot.out" 2>&1 || nonroot_rc=$?
+    [[ $nonroot_rc == 1 ]] && grep -Fq root_required "$tmp/nonroot.out"
     MOCK_JOB=19 reject unlock_cmd
     MOCK_MAIN=123 reject unlock_cmd
     MOCK_KILL=process reject unlock_cmd

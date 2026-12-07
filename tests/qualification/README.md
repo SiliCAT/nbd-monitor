@@ -137,3 +137,7 @@ R09 推荐计划（四项工具代表性回归、四项新增业务、两项 NQ�
 ## 11. R10 回执与 R11 前置
 
 [R10](../../docs/R10-LIVE-VALIDATION-2026-12-06.md) 7 PASS、8/8 COMPLETE；11041/11085 纳入固定历史保护。仍不授权操作任何历史样本；旧 quiet_shared 不允许 Held，下一轮需针对遗留 Held 安全准入。R11 v0.4 选择直接利用 FlushPending，不实现主动 Restart/transition。旧运行器仍固定 M1，禁止对新产品直接绕过 pin。
+
+## 12. R11 产品候选定向验收（新 pin）
+
+[部署及定向验收](../../docs/R11-UNLOCK-QUALIFICATION.md)。产品 pin 改为 b72dc699430b870bc46cbc18933e64ab2e6c4360，原 M1 安装不通过预检，不能跳过。R11 仅修改两份服务端业务文件，需在专用实验环境按文档安全部署。新增四项 Q07：REFUSE、UNLOCK-IDLE、UNLOCK-OCCUPIED、LEGACY，共5个新资源。仅本次分配 ledger 的新资源允许真正人工解除，不触及历史8份保护。Q07-LEGACY 末项需 --shared；已固定11085 Held 仅在精确身份/hash、legacy、无当前/发布/监听且其他原生安静条件下允许共享窗口，不允许其他 Held。仍有8个延期；Q07-RECOVERY 代表剩余矩阵及另行授权的历史样本，不等于四项已覆盖全部。CI 32 E1 PASS，不等于 E2。禁止生产部署。

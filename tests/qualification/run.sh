@@ -60,7 +60,7 @@ printf 'Selected=%s execute=%s shared=%s\n' "${#plan[@]}" "$execute" "$shared"
 cd "$REPO"
 [[ -z $(git status --porcelain --untracked-files=no) && $(cat VERSION) == 0.1.0 ]] || die 'tracked checkout dirty or version mismatch'
 git cat-file -e "$PRODUCT^{commit}"
-git diff --quiet "$PRODUCT" HEAD -- server/ client/ VERSION || die 'product differs from R06 pinned M1 candidate'
+git diff --quiet "$PRODUCT" HEAD -- server/ client/ VERSION || die 'product differs from pinned R11 candidate'
 for x in incus ssh timeout git sha256sum flock tee awk sed; do command -v "$x" >/dev/null || die "missing $x"; done
 # One management station runner at a time. Remote exclusive administrative use is a prerequisite.
 exec 9>"/tmp/nbd-m2-ct-nbd-test-r04.lock"

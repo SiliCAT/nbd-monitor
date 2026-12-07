@@ -8,7 +8,7 @@
 
 M2 工程总指导：[M2 成熟度提升与生产准入实施规范 v0.1](docs/M2-IMPLEMENTATION-SPEC.md)（测试前置、广覆盖、集中收敛、滚动回归；优先现有主平台，少轮次执行）。
 
-R06 自动化测试资产：[执行入口及 R07 首轮清单](tests/qualification/README.md)。仅显式 --execute 访问固定 L1 实验平台；[R07 实机回执](docs/R07-LIVE-VALIDATION-2026-12-06.md) 16 PASS；R08 扩充测试资产及 [Unlock 专项设计草案](docs/M2-UNLOCK-DESIGN-DRAFT.md)；[R09 实机回执](docs/R09-LIVE-VALIDATION-2026-12-06.md) 10 PASS、20/20 采集回执，未实施 Unlock。
+R06 自动化测试资产：[执行入口及 R07 首轮清单](tests/qualification/README.md)。仅显式 --execute 访问固定 L1 实验平台；[R07 实机回执](docs/R07-LIVE-VALIDATION-2026-12-06.md) 16 PASS；R08 扩充测试资产及 [Unlock 专项设计草案](docs/M2-UNLOCK-DESIGN-DRAFT.md)；[R09 实机回执](docs/R09-LIVE-VALIDATION-2026-12-06.md) 10 PASS、20/20 采集回执；[R10](docs/R10-LIVE-VALIDATION-2026-12-06.md) 7 PASS、8/8；R11 [极简 Unlock v0.4](docs/M2-UNLOCK-DESIGN-DRAFT.md) 已实施候选，E1 通过，待 [定向实机验收](docs/R11-UNLOCK-QUALIFICATION.md)，未获生产准入。
 
 使用手册（M1 实验版）：[服务端管理员手册](docs/SERVER-ADMIN-MANUAL.md) · [客户端用户手册](docs/CLIENT-USER-MANUAL.md)。
 
@@ -25,7 +25,7 @@ R06 自动化测试资产：[执行入口及 R07 首轮清单](tests/qualificati
 - 当前面向一对一资源映射和受控网络；admit 仅为轻量资源预约，不认证真实客户端或绑定实际数据连接。服务端在资源锁内确认预约，原生 `nbd@` 启动前置检查收到合法确认后才调用 nbd-client，一次启动只执行一次原生连接。
 - 数据 socket 保留 `Accept=no`。服务端执行导出前复核有效准入，连接身份依靠客户端守约。应限制两个端口的网络可达范围，仅允许受管客户端访问。用 `nbd-monitor report DEVICE` 通过控制通道查询状态。控制通道 TCP 11120 未认证、未加密。
 - 上层先安全卸载，原生 `nbd@` 执行 detach，再由原生 `ExecStopPost=finalize` 采集并交换退出事实。monitor 只承担运行期心跳。服务端从首次有效 close 或成功 QEMU finish 被处理并进入 closing 起计 120 秒，首次 confirm 必须在此期限内被处理；客户端从进入 finalize 起计 150 秒（含事实采集及锁等待），180 秒为原生停止阶段的外层保护。三者起点不同，不保证固定 30 秒余量。结构性证据缺失、明确业务失败及未恢复的通信故障按失败处理。原生 stop 作业等待 finalize 结束，但 stop 返回码不是双端 normal 的凭据；检查本轮 `/run/nbd-monitor/DEVICE/final` 与 Journal，缺少有效终态不得判为正常。
-- 旧的实际 Run 未收口或被保护性阻断时拒绝新一轮；未形成 Run 的预约自然失效后允许重新预约。人工核实旧 QEMU、镜像和数据连接均已释放后，可在服务端执行 `nbd-server unlock PORT SESSION`。Session 可从 Journal 中确认，解锁记录与原始失败结果一并保留。
+- 旧的实际 Run 未收口或被保护性阻断时拒绝新一轮；未形成 Run 的预约自然失效后允许重新预约。旧 v0.0.x 曾采用 `nbd-server unlock PORT SESSION`；R11 候选改为资源级 `nbd-server unlock PORT`，由程序绑定当前保护身份，管理员须核实旧客户端、镜像及外部安全，人工审核凭据与原失败事实分别保留。
 - 客户端与服务端的运行状态在 `/run`。整机重启使旧准入和 Session 失效，重新按当前资源状态准入。日志进入 Journal，历史是否跨重启保留取决于系统的 Journal 配置。
 
 - 心跳仍为 10 秒、观测缺口阈值 30 秒、扫描 5 秒。心跳只用于观测，不参与成败裁定；active 无业务截止。服务端独立记录缺口/恢复，客户端记录通信异常/恢复及首次可信 Run 绑定，正常心跳不逐条记日志。

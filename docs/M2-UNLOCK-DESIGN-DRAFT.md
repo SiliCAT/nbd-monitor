@@ -27,3 +27,7 @@
 U01 活跃/预约/身份/记录/权限/旧参数拒绝；U02 native Job、PID、cgroup/队列、外部边界；U03 同 Epoch 已自动释放的 Blocked；U04 SIGKILL 保守 occupied 独立人工释放，原 Run 不变；U05 遗留 Held/Blocked 无旧档案、保持未发布；U06 真实跨 Boot/存储依赖待 L3；U07 审核凭据/owner/L3/Clear file/dir/handoff 部分提交；U08 同一 receipt 重试与新 Held 拒绝；U09 原发布不变及新环境合法 Publish；U10 failed 历史不改、日志不重新 final。先 E1 后新样本 E2。现有历史8份保护未经另行授权不解除；11085 使旧共享守卫不可直接通过，后续须核验具体遗留身份，不把任意 Held 当空闲。
 
 R11 不关闭 Q07，不直接生产部署；原 Q03 独立客户端、Q02 断电、Q09 I/O、Q10 网络与中央日志、Q11/Q12 继续延期。
+
+## 5. R11 实施回执
+
+产品候选 b72dc699430b870bc46cbc18933e64ab2e6c4360，两个原有服务端业务脚本；客户端、unit、期限、资源 schema 不变。CI 47744796633/job146384025407 全部通过，旧16 + 新16 = 32个 E1 夹具 PASS。实际 `ss`/systemd/cgroup 审核及四项正负实机用例待验证。`ss -H -ant` 只允许原合法零队列监听和 TIME-WAIT；包括 SYN/FIN 等其他 TCP 状态保守拒绝，不以进程消失证明外部安全。人工日志在 CLI stderr（systemd 或调用者收集）；尚未完成中央日志交付专项，不能声称已送达中央。不得自动删除 audit。新安装 pin 与实机准入见 [R11](R11-UNLOCK-QUALIFICATION.md)。
