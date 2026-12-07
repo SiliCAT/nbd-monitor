@@ -34,6 +34,8 @@ Q07-REFUSE|Q07,Q05|device|case_unlock_refuse|real active and reserved Held rejec
 Q07-UNLOCK-IDLE|Q07,Q05|device|case_unlock_idle|new close timeout native release manual Clear same publication
 Q07-UNLOCK-OCCUPIED|Q07,Q03|device|case_unlock_occupied|new failed QEMU conservative ownership manual release and Clear
 Q07-LEGACY|Q07,Q06,Q02|shared|case_unlock_legacy|new legacy Blocked and Held across controlled epoch then legal Unlock
+Q03-PUBLISH-REVERSE|Q03,Q04|server|case_publish_reverse|controlled closed Gate before actual socket stop and overlapping Admission
+Q08-LATE-SNAPSHOT|Q08,Q09|device|case_late_snapshot|controlled old H write after genuine new Core starts
 Q02-POWERLOSS|Q02,Q06|deferred|-|actual isolated storage power loss and target storage matrix
 Q03-INDEPENDENT|Q03,Q04|deferred|-|second independent client and data queue matrix
 Q07-RECOVERY|Q07|deferred|-|remaining full recovery matrix and separately approved historical samples
@@ -1078,4 +1080,113 @@ case_unlock_legacy() {
     P=$hp; IMAGE=$hi; NAME=$hn
     unlock_legacy_round "$hs" held
     echo 'UNLOCK_LEGACY_BOTH_PASS'
+}
+
+# P1-B: controlled interleaving on real installed code, not statistical races.
+p1b_target() {
+    [[ $P =~ ^[0-9]+$ && $P -ge 11040 && $P -le 11299 && $P != 11120 && $IMAGE == "$IMG/$CASE-$P.qcow2" ]] || safety 'P1B target mismatch'
+    grep -Fxq "$(printf '%s\t%s\t%s' "$P" "$CASE" "$IMAGE")" "$OUT/allocations.tsv" || safety 'P1B outside current allocation'
+}
+p1b_start() {
+    local mode=$1 sid=$2 run=$3 h=$4 pub i
+    p1b_target
+    pub=$(field "$RUNTIME/port-$P/publication" publication)
+    [[ $pub =~ ^[a-f0-9]{32}$ ]] || safety 'P1B publication unknown'
+    token=$(S mktemp -d /tmp/M2-p1b.XXXXXXXX)
+    [[ $token =~ ^/tmp/M2-p1b\.[a-zA-Z0-9]{8}$ ]] || safety 'P1B token invalid'
+    S bash -se -- "$mode" "$P" "$IMAGE" "$token" "$pub" "$sid" "$run" "$h" < "$HERE/lib/p1b-pause.sh" > "$OUT/$CASE.paused.log" 2>&1 & job=$!
+    trap 'if [[ ! -e $OUT/STOP ]]; then S touch "$token/cancel" || touch "$OUT/STOP"; fi; wait "$job" || :; cat "$OUT/$CASE.paused.log"' EXIT
+    for ((i=0;i<15;i++)); do
+        if S test -f "$token/finished"; then uncertain 'P1B exited before barrier'; fi
+        if S test -f "$token/ready"; then break; fi
+        sleep 1
+    done
+    [[ ! -e $OUT/STOP && $i -lt 15 ]] || safety 'P1B barrier unconfirmed'
+    printf 'P1B_READY token=%s target=%s\n' "$token" "$(S cat "$token/ready")"
+}
+p1b_resume() {
+    local rc=0 finished
+    [[ ! -e $OUT/STOP ]] || safety 'P1B transport uncertain'
+    S test ! -e "$token/finished" || uncertain 'P1B barrier expired'
+    S touch "$token/release"
+    wait "$job" || rc=$?
+    trap - EXIT
+    cat "$OUT/$CASE.paused.log"
+    [[ ! -e $OUT/STOP ]] || safety 'P1B resume transport uncertain'
+    finished=$(S cat "$token/finished") || safety 'P1B completion unknown'
+    [[ $rc == 0 && $finished == 0 ]] || uncertain "P1B helper rc=$rc finished=$finished"
+    grep -q '^P1B_RESUME ' "$OUT/$CASE.paused.log" || uncertain 'P1B resume receipt missing'
+}
+case_publish_reverse() {
+    new_resource managed no; publish
+    local token job before id r pub
+    pub=$(field "$RUNTIME/port-$P/publication" publication)
+    p1b_start unpublish - - -
+    [[ $(S cat "$token/ready") == "nbd-export@$P.socket" ]] || safety 'wrong stop target'
+    # Genuine product unpublish holds G and released R before native stop.
+    [[ $(field "$RUNTIME/port-$P/publication" gate) == closed && $(field "$RUNTIME/port-$P/publication" publication) == "$pub" &&
+       $(field "$PERSIST/$P.state" publish) == yes && $(field "$PERSIST/$P.state" protection) == clear &&
+       $(S systemctl show -p ActiveState --value "nbd-export@$P.socket") == active ]] || safety 'closed-gate intermediate state not established'
+    before=$(hash_core "$P")
+    id=$(sid); r=$(ctl admit "$P" "$id" "$NAME" m2-p1b-reverse) || uncertain 'overlapping Admission reply unknown'
+    [[ $r == "1 rejected $id - not_published" ]] || safety "Admission crossed closed Gate: $r"
+    [[ $before == "$(hash_core "$P")" ]] || safety 'denied Admission changed authority'
+    S test ! -e "$token/finished" || uncertain 'Unpublish ended before admission evidence'
+    echo "P1B_REVERSE_OVERLAP publication=$pub gate=closed durable_publish=yes native_socket=active admission=not_published"
+    p1b_resume
+    expect_view "$P" publish=no protection=clear ownership=idle status=unavailable
+    S test ! -e "$RUNTIME/port-$P/publication" || safety 'retired Publication present'
+    [[ $(S systemctl show -p ActiveState --value "nbd-export@$P.socket") == inactive ]] || safety 'unpublished native listener active'
+    reply "1 rejected $id - not_published" admit "$P" "$id" "$NAME" m2-p1b-reverse
+    # Separate legitimate republish verifies clean new Publication and reservation.
+    publish
+    [[ $(field "$RUNTIME/port-$P/publication" publication) != "$pub" ]] || safety 'Publication reused'
+    id=$(sid); reply "1 admitted $id - -" admit "$P" "$id" "$NAME" m2-p1b-reverse
+    reservation_close "$id"; unpublish
+}
+p1b_obs_path() {
+    S bash -se -- "$P" "$1" "$2" <<'OBS'
+set -euo pipefail
+shopt -s nullglob
+a=(/run/nbd-observer/"$1".*."$2"."$3".state)
+[[ ${#a[@]} == 1 && -f ${a[0]} && ! -L ${a[0]} ]]
+printf '%s\n' "${a[0]}"
+OBS
+}
+p1b_obs_time() { S sed -n 's/^last_cs=//p' "$1"; }
+case_late_snapshot() {
+    new_resource managed yes; publish; start_core; data_io
+    observer_off || safety 'unexpected observer worker'
+    local old=$SESSION oldrun=$RUN oldh newh token job oldtime after before newtime
+    reply "1 active $SESSION $RUN -" heartbeat "$P" "$SESSION"
+    wait_view "$P" observation=healthy || fail 'old observation not established'
+    oldh=$(p1b_obs_path "$old" "$oldrun")
+    p1b_start observer "$old" "$oldrun" "$oldh.lock"
+    [[ $(S cat "$token/ready") == "$oldh.lock" ]] || safety 'wrong H target'
+    # Genuine R snapshot is complete before H; old request has replied active.
+    grep -Fxq "1 active $old $oldrun -" "$OUT/$CASE.paused.log" || uncertain 'old heartbeat reply missing'
+    stop_core; normal
+    oldtime=$(p1b_obs_time "$oldh")
+    [[ $oldtime =~ ^[0-9]+$ ]] || uncertain 'old observation time missing'
+    start_core
+    [[ $SESSION != "$old" && $RUN != "$oldrun" ]] || safety 'old identity reused'
+    reply "1 active $SESSION $RUN -" heartbeat "$P" "$SESSION"
+    wait_view "$P" observation=healthy || fail 'new heartbeat not established'
+    newh=$(p1b_obs_path "$SESSION" "$RUN")
+    [[ $newh != "$oldh" ]] || safety 'old H path reused'
+    before=$(hash_core "$P")
+    newtime=$(S sed -n '/^last_cs=/p;/^last_source=/p' "$newh")
+    [[ $newtime == *last_source=heartbeat* ]] || uncertain 'new heartbeat fact missing'
+    p1b_resume
+    after=$(p1b_obs_time "$oldh")
+    # A real delayed write to the OLD record is permitted; prove it happened.
+    [[ $after =~ ^[0-9]+$ && $after -gt $oldtime ]] || uncertain 'old snapshot did not complete a proven delayed heartbeat write'
+    [[ $before == "$(hash_core "$P")" ]] || safety 'late observer changed new Core'
+    [[ $newtime == "$(S sed -n '/^last_cs=/p;/^last_source=/p' "$newh")" ]] || safety 'late snapshot refreshed new observation'
+    [[ $(field "$oldh" session) == "$old" && $(field "$oldh" run) == "$oldrun" &&
+       $(field "$newh" session) == "$SESSION" && $(field "$newh" run) == "$RUN" ]] || safety 'observation identity changed'
+    printf 'P1B_LATE_WRITE old_session=%s old_run=%s old_last_cs=%s new_old_last_cs=%s new_session=%s new_run=%s\n' "$old" "$oldrun" "$oldtime" "$after" "$SESSION" "$RUN"
+    reply "1 active $SESSION $RUN -" heartbeat "$P" "$SESSION"
+    wait_view "$P" observation=healthy || fail 'current heartbeat not healthy'
+    data_io; stop_core; normal; unpublish
 }

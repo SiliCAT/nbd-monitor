@@ -7,7 +7,7 @@ mkdir "$tmp/bin"
 # If plan execution accidentally reaches any remote tool, leave an unmistakable sentinel.
 for x in ssh incus; do printf '#!/bin/bash\ntouch "%s/REMOTE_CALLED"\nexit 99\n' "$tmp" > "$tmp/bin/$x"; chmod 700 "$tmp/bin/$x"; done
 export PATH="$tmp/bin:$PATH"
-for f in "$here/run.sh" "$here/cases.sh" "$here/lib/common.sh" "$here/lib/evidence.sh" "$here/lib/native-queue.sh" "$here/lib/live-queue.sh" "$here/deploy-r11-lab.sh" "$here/fault-smoke.sh"; do bash -n "$f"; done
+for f in "$here/run.sh" "$here/cases.sh" "$here/lib/common.sh" "$here/lib/evidence.sh" "$here/lib/native-queue.sh" "$here/lib/live-queue.sh" "$here/lib/p1b-pause.sh" "$here/deploy-r11-lab.sh" "$here/fault-smoke.sh"; do bash -n "$f"; done
 bash "$here/run.sh" --all > "$tmp/all"
 grep -q '^Q01-STATIC ' "$tmp/all"
 grep -q '^Q06-COLD ' "$tmp/all"
@@ -171,3 +171,12 @@ rc=0
 bash "$here/deploy-r11-lab.sh" --verify-current --execute > "$tmp/deploy-invalid" 2>&1 || rc=$?
 [[ $rc == 2 && ! -e $tmp/REMOTE_CALLED ]]
 echo 'PASS R12 transport diagnostic, STOP preservation and verify-only CLI exclusion'
+
+bash "$here/run.sh" --case Q03-PUBLISH-REVERSE,Q08-LATE-SNAPSHOT > "$tmp/p1b"
+grep -q '^Selected=2 execute=0 shared=0$' "$tmp/p1b"
+grep -q '^Q03-PUBLISH-REVERSE .*server ' "$tmp/p1b"
+grep -q '^Q08-LATE-SNAPSHOT .*device ' "$tmp/p1b"
+awk '/^cat > .*<<\047SHIM\047$/{on=1;next} /^SHIM$/{on=0;done=1} on{print} END{if(!done||on)exit 1}' "$here/lib/p1b-pause.sh" > "$tmp/p1b-shim"
+bash -n "$tmp/p1b-shim"
+[[ ! -e $tmp/REMOTE_CALLED ]]
+echo 'PASS P1-B exact selection and remote timing shim syntax'

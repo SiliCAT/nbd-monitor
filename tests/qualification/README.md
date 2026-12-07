@@ -145,3 +145,6 @@ R09 推荐计划（四项工具代表性回归、四项新增业务、两项 NQ�
 ## 13. R12 冻结
 
 [R11 实机回执](../../docs/R11-LIVE-VALIDATION-2026-12-07.md) 4 PASS，5/5 COMPLETE；[R12 冻结](../../docs/R12-FREEZE-AND-QUALIFICATION.md) 产品 pin 不变。F01 工具阶段诊断及 `deploy-r11-lab.sh --verify-current` 只读验证；不重复部署、不重跑33项历史用例。适用的最终候选回归、剩余平台及故障矩阵待安排。
+## 14. P1-B
+
+[P1-A 实机](../../docs/P1-A-LIVE-VALIDATION-2026-12-07.md) 4 PASS。新 [P1-B](../../docs/P1-B-CONTROLLED-INTERLEAVINGS.md) 两项（共35个可执行 ID），`--case Q03-PUBLISH-REVERSE,Q08-LATE-SNAPSHOT`；无需 --shared。仅单进程时序 shim，真实 installed 产品及真实权威/原生业务，旧 heartbeat 直接 handler，非自然竞争。等待最终 CI，产品不变，不重新部署。

@@ -75,3 +75,6 @@ R05 三份保护仍携带旧 Epoch e906ae3975b44474a6b87a50aa50bf84，重启后�
 ## 9. R11/R12 冻结及剩余资格
 
 [R11 实机回执](R11-LIVE-VALIDATION-2026-12-07.md)：4 PASS、5/5 COMPLETE、四种人工解除；产品冻结 b72dc699430b870bc46cbc18933e64ab2e6c4360（M1 证据仍归 c923c60）。用户确认方案 A：Unlock 与 Publish 严格独立。32项 E1；累计37次 PASS、33个不同用例，跨两个产品底本，不等同最终候选全矩阵。R11-F01 为部署工具中断诊断；R12 仅工具补强，待离线/后续实机回归。八份历史保护不变。具体 Q01–Q12 差距、审计保留、目标平台与迁移门槛见 [R12 冻结及最终资格收敛](R12-FREEZE-AND-QUALIFICATION.md)。所有 Q 仍 OPEN，未宣布 E3。
+## 10. P1-A / P1-B
+
+[P1-A](P1-A-LIVE-VALIDATION-2026-12-07.md) 4 PASS，当前 pin 四类 Clear receipt 代表性 E2；累计41 PASS、33不同用例。新增 [P1-B](P1-B-CONTROLLED-INTERLEAVINGS.md) 两个受控实机竞争候选，Q03 reverse / Q08 late snapshot，待实机；所有 Q OPEN，原延期不取消。
