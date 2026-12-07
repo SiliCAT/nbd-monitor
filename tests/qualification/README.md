@@ -118,3 +118,7 @@ R09 推荐计划（四项工具代表性回归、四项新增业务、两项 NQ�
     bash tests/qualification/run.sh --case Q01-ADD-RACE,Q08-H-LOCK,Q09-SCALE,Q06-COLD,Q09-HISTORY-RETIRE,Q09-REPEAT,Q04-UNRELATED-R,Q10-CONTROL-RETRY,Q03-NQ-FLUSH,Q03-NQ-RESET
 
 审核后追加 --execute --shared。不必重复 R07 全量。NQ 失败或不确定并不自动说明产品缺陷；必须区分真实越权、安全拒绝、内核/systemd 行为与实验编排不足。Q07-RECOVERY、完整独立客户端竞争仍延期。CI 只验证语法与选择，不等于实际 TCP/Socket 证据。
+
+## 9. R09 回执与工具收敛
+
+[R09 实机回执](../../docs/R09-LIVE-VALIDATION-2026-12-06.md)：10 PASS、20/20 COMPLETE，累计2301s；F02/F06 代表性回归通过，F03 主体通过。Q10-CONTROL-RETRY 仅收敛终端打印（仍保留完整采集及原有断言），不单独重跑。11078 纳入固定历史 guard，未授权解锁。22个不同实机候选均已有代表性实机证据；不等于全部 Q 完成。下一轮按 Unlock 实施及影响范围选择，不能直接绕过冻结 pin。

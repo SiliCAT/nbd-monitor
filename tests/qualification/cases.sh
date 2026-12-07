@@ -528,8 +528,8 @@ ACTIVE
     C bash -se -- "$NATIVE" "$SESSION" <<'LOG'
 set -euo pipefail
 j=$(journalctl --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$1")
-printf '%s\n' "$j"
 [[ $j == *"session=$2 event=admit_retry_recovered "* ]]
+printf '%s\n' "$j" | grep -F "session=$2 event=admit_retry_recovered "
 LOG
     data_io
     local listing
@@ -546,7 +546,8 @@ for ((i=0;i<20;i++)); do
     j=$(journalctl --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$1")
     if [[ $j == *"session=$2 event=close_retry_begin "* ]]; then
         [[ $(cat /sys/class/block/nbd0/size) == 0 && ! -e /sys/class/block/nbd0/pid ]]
-        printf '%s\n' "$j"; exit 0
+        printf '%s\n' "$j" | grep -F "session=$2 event=close_retry_begin "
+        exit 0
     fi
     sleep 1
 done
@@ -559,8 +560,8 @@ for ((i=0;i<90;i++)); do
     a=$(systemctl show -p ActiveState --value nbd@nbd0.service)
     if [[ $a == inactive || $a == failed ]]; then
         j=$(journalctl --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$1")
-        printf '%s\n' "$j"
         [[ $j == *"session=$2 event=close_retry_recovered "* ]]
+        printf '%s\n' "$j" | grep -F "session=$2 event=close_retry_recovered "
         [[ $a == inactive ]]; exit $?
     fi
     sleep 1

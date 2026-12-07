@@ -59,7 +59,7 @@ observer_off() {
 }
 history_hash() { S bash -se <<'HASH'
 set -euo pipefail
-for p in {10930..10937} 11052 11053; do sha256sum "/var/lib/nbd-server/resources/$p.state"; done
+for p in {10930..10937} 11052 11053 11078; do sha256sum "/var/lib/nbd-server/resources/$p.state"; done
 HASH
 }
 verify_code() {
@@ -179,9 +179,11 @@ TOOLS
     for p in {10930..10934}; do view "$p" publish=no protection=clear ownership=idle || die "historical port $p changed"; done
     for p in {10935..10937}; do view "$p" publish=yes protection=blocked ownership=idle status=unavailable || die "historical protection $p changed"; done
     for p in 11052 11053; do view "$p" publish=yes protection=blocked ownership=idle status=unavailable || die "R07 protected sample $p changed"; done
+    view 11078 publish=yes protection=blocked ownership=idle status=unavailable || die "R09 protected sample 11078 changed"
     history_hash > "$OUT/history.sha256"
     grep -Fxq '5edde154f92014f0984dd1b266ded06cec9070416d71c5d583cc118850eadcf8  /var/lib/nbd-server/resources/11052.state' "$OUT/history.sha256" || die 'R07 11052 protection hash mismatch'
     grep -Fxq '5ce6255bc16c2a5ca7c9beed6eb6cffd528ce738104a84fbedac66a9cf860000  /var/lib/nbd-server/resources/11053.state' "$OUT/history.sha256" || die 'R07 11053 protection hash mismatch'
+    grep -Fxq '33efde0c1e9f580ce980e0243aa6b3755ee4bd5e6a8b17fbc77eb4035e5b820d  /var/lib/nbd-server/resources/11078.state' "$OUT/history.sha256" || die 'R09 11078 protection hash mismatch'
     installed_hashes > "$OUT/installed.sha256"
     S cat "$RUNTIME/boot"
     S systemctl show nbd-scan.service nbd-observer-scan.service -p After -p Before -p Wants

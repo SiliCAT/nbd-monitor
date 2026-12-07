@@ -1,6 +1,6 @@
 # NBD v0.1.0 — M2 Production Qualification Backlog
 
-日期：2026-12-06；状态：**OPEN / R07 已完成，R08 开始，未获生产准入。**  
+日期：2026-12-06；状态：**OPEN / R09 代表性实机验收完成，R10 实施审核准备，未获生产准入。**  
 基准：[M1 冻结声明](M1-WORKING-PROTOTYPE.md)，产品 SHA c923c60050e419240ae24e6c3dd7ecede2d3fcac。权威范围来自 [实施与验收计划 §10、§11](IMPLEMENTATION-AND-VALIDATION.md) 及 [技术约束](TECHNICAL-CONSTRAINTS.md)。本台账更新已获证据与剩余准入条件，不重新定义 K 或业务契约，也不承诺全部专题在一个轮次完成。
 
 ## 1. Q01～Q12 准入台账
@@ -63,3 +63,7 @@ R05 三份保护仍携带旧 Epoch e906ae3975b44474a6b87a50aa50bf84，重启后�
 ## 6. R06/R07 增量证据
 
 [R07 实机回执](R07-LIVE-VALIDATION-2026-12-06.md)：16 E2 代表性用例 PASS、8 DEFERRED；R06 十个 E1 夹具通过。Q01/Q02/Q05 部分提交仍限 E1；Q01/Q03/Q04 并发登记/预约/硬链接取得 E2；Q05/Q09 重放资格、真实期限与 Q08 worker 崩溃取得增量 E2；Q06 普通 restart 与受控容器重启取得 E2；Q07 只验证拒绝，合法 Unlock 尚未实施。新增保留样本 11052（server_exit_unconfirmed）、11053（close_timeout），均跨 Epoch 保留。F02/F03/F06 为测试工具修订，不关闭 Q；其他剩余门槛不变。
+
+## 7. R08/R09 增量证据
+
+[R09 实机回执](R09-LIVE-VALIDATION-2026-12-06.md)：10 PASS、20/20 采集回执，22 个不同实机用例累计获得代表性 E2；16项 E1 夹具及离线回归 CI 成功。Q03 原生等待队列 FlushPending、Stop/Start、Restart 取得有限 E2（非独立客户端完整矩阵）；Q04 无关 R 锁隔离，Q05/Q09 真实历史退役与六次连续轮次，Q10 实际控制监听恢复，Q06 47份持久文件跨 Epoch hash 一致。R07-F02/F06 通过代表性回归；F03 主体通过、局部输出修订待例行回归。新增11078 为遗留 server_exit_unconfirmed，固定 hash 守卫；仍禁止解除历史样本。Q07 未实施，所有 Q OPEN，剩余准入门槛不变。
