@@ -15,3 +15,7 @@
     bash tests/qualification/run.sh --case "$CASES"
 
 最终 CI 通过并审核计划后追加 --execute。保留完整证据及每项 paused.log；没有 PASS 不能宣称完成。
+
+## 首次实机及复验修订（2026-12-07）
+
+见 [P1-B 首次实机及调查回执](P1-B-LIVE-VALIDATION-2026-12-07.md)。Q03 已 PASS，不重跑。Q08 原 FAIL 保留；仅在旧 H 建立、真实新 Core 建立后且释放旧 H 前，用真实客户端 TCP Heartbeat 有界重试（最多5次、每次等待2秒、60秒重试调度窗口；单次远端调用仍受原 transport timeout 约束，非硬60秒总时限）。读取实际 H 原子档案，要求 last_cs 新增/递增、last_source=heartbeat、healthy、当前 Core 身份与 Held/Occupied 不变；缺失允许重试，证据不明 INCONCLUSIVE，身份/transport STOP。暂停屏障、190秒上限、真正迟到写入及隔离断言、最后恢复断言原样保留。无产品或安装改动。复验仅 `bash tests/qualification/run.sh --case Q08-LATE-SNAPSHOT`，CI 成功后再追加 --execute。

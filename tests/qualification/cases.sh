@@ -1166,12 +1166,61 @@ printf '%s\n' "${a[0]}"
 OBS
 }
 p1b_obs_time() { S sed -n 's/^last_cs=//p' "$1"; }
+# Read one atomic H record. Missing is expected; malformed evidence is not.
+p1b_heartbeat_fact() {
+    S bash -se -- "$P" "$SESSION" "$RUN" <<'HBFACT'
+set -euo pipefail
+shopt -s nullglob
+a=(/run/nbd-observer/"$1".*."$2"."$3".state)
+if ((${#a[@]} == 0)); then printf '%s\n' -; exit 0; fi
+[[ ${#a[@]} == 1 && -f ${a[0]} && ! -L ${a[0]} && $(stat -c '%u:%a' "${a[0]}") == 0:600 ]]
+record=$(cat "${a[0]}")
+for key in "schema=1" "port=$1" "session=$2" "run=$3" expectation=yes; do
+    grep -Fxq "$key" <<< "$record" || exit 13
+done
+last=$(sed -n 's/^last_cs=//p' <<< "$record")
+source=$(sed -n 's/^last_source=//p' <<< "$record")
+if [[ $last == - && $source == export ]]; then printf '%s\n' -;
+elif [[ $last =~ ^(0|[1-9][0-9]{0,12})$ && $source == heartbeat ]]; then printf '%s\n' "$last";
+else exit 1; fi
+HBFACT
+}
+p1b_read_heartbeat_fact() {
+    local rc=0 fact
+    fact=$(p1b_heartbeat_fact) || rc=$?
+    [[ ! -e $OUT/STOP && $rc != 13 ]] || safety 'P1B H identity/transport unknown'
+    ((rc == 0)) || uncertain 'P1B H fact unreadable'
+    [[ $fact == - || $fact =~ ^(0|[1-9][0-9]{0,12})$ ]] || uncertain 'P1B H fact invalid'
+    printf '%s\n' "$fact"
+}
+# active is not an H write receipt. Both R snapshot and H acquisition may
+# legitimately skip a sample. Retry only before measuring the interleaving.
+p1b_establish_heartbeat() {
+    local stage=$1 baseline fact v i key deadline=$((SECONDS+60))
+    observer_off || safety 'unexpected observer worker'
+    baseline=$(p1b_read_heartbeat_fact) || exit "$?"
+    for ((i=1;i<=5 && SECONDS<deadline;i++)); do
+        [[ ! -e $OUT/STOP ]] || safety 'P1B heartbeat transport uncertain'
+        reply "1 active $SESSION $RUN -" heartbeat "$P" "$SESSION"
+        sleep 2
+        fact=$(p1b_read_heartbeat_fact) || exit "$?"
+        v=$(N show "$P") || safety 'P1B Core view unavailable'
+        [[ ! -e $OUT/STOP ]] || safety 'P1B heartbeat transport uncertain'
+        printf 'P1B_HEARTBEAT stage=%s attempt=%s baseline=%s last_cs=%s view=%s\n' "$stage" "$i" "$baseline" "$fact" "$v"
+        for key in protection=held ownership=occupied phase=active "session=$SESSION" "run=$RUN"; do
+            [[ " $v " == *" $key "* ]] || safety "P1B Core changed during $stage heartbeat: $key"
+        done
+        if [[ $fact != - && ( $baseline == - || $fact -gt $baseline ) && " $v " == *" observation=healthy "* ]]; then
+            return 0
+        fi
+    done
+    uncertain "P1B $stage heartbeat precondition not established within retry budget"
+}
 case_late_snapshot() {
     new_resource managed yes; publish; start_core; data_io
     observer_off || safety 'unexpected observer worker'
     local old=$SESSION oldrun=$RUN oldh newh token job oldtime after before newtime
-    reply "1 active $SESSION $RUN -" heartbeat "$P" "$SESSION"
-    wait_view "$P" observation=healthy || fail 'old observation not established'
+    p1b_establish_heartbeat old
     oldh=$(p1b_obs_path "$old" "$oldrun")
     p1b_start observer "$old" "$oldrun" "$oldh.lock"
     [[ $(S cat "$token/ready") == "$oldh.lock" ]] || safety 'wrong H target'
@@ -1182,8 +1231,7 @@ case_late_snapshot() {
     [[ $oldtime =~ ^[0-9]+$ ]] || uncertain 'old observation time missing'
     start_core
     [[ $SESSION != "$old" && $RUN != "$oldrun" ]] || safety 'old identity reused'
-    reply "1 active $SESSION $RUN -" heartbeat "$P" "$SESSION"
-    wait_view "$P" observation=healthy || fail 'new heartbeat not established'
+    p1b_establish_heartbeat new
     newh=$(p1b_obs_path "$SESSION" "$RUN")
     [[ $newh != "$oldh" ]] || safety 'old H path reused'
     before=$(hash_core "$P")

@@ -78,3 +78,6 @@ R05 三份保护仍携带旧 Epoch e906ae3975b44474a6b87a50aa50bf84，重启后�
 ## 10. P1-A / P1-B
 
 [P1-A](P1-A-LIVE-VALIDATION-2026-12-07.md) 4 PASS，当前 pin 四类 Clear receipt 代表性 E2；累计41 PASS、33不同用例。新增 [P1-B](P1-B-CONTROLLED-INTERLEAVINGS.md) 两个受控实机竞争候选，Q03 reverse / Q08 late snapshot，待实机；所有 Q OPEN，原延期不取消。
+
+
+[P1-B 首次实机及调查回执](P1-B-LIVE-VALIDATION-2026-12-07.md)：Q03 reverse PASS，Q08 late snapshot FAIL（尚未进入受控竞争）；长时间 Gap 后 5/5 实际观察恢复、双端 normal 和 No/Clear/Idle 退役。累计42 PASS、34不同通过用例（当前 pin 9项实机），不另计调查回执。Q08 有界前置 Heartbeat 修订仅工具，待单项实机复验。全部 Q OPEN。

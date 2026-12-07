@@ -209,3 +209,41 @@ rc=0; wait "$pause_job" || rc=$?
 ! grep -q '^P1B_RESUME ' "$tmp/pause-test/cancel.log"
 [[ ! -e $tmp/REMOTE_CALLED ]]
 echo 'PASS P1-B real H descriptor barrier, delegation and cancel (local fixture)'
+
+# P1-B heartbeat establishment: actual retry orchestration, local fixtures.
+(
+    OUT="$tmp/hb-precondition"; mkdir "$OUT"
+    P=11095 SESSION=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa RUN=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    observer_off() { :; }
+    sleep() { :; }
+    p1b_heartbeat_fact() { cat "$OUT/fact"; }
+    N() {
+        printf 'port=%s protection=held ownership=occupied phase=active session=%s run=%s observation=%s\n' "$P" "$SESSION" "$RUN" "$(cat "$OUT/view")"
+    }
+    reply() {
+        [[ $* == "1 active $SESSION $RUN - heartbeat $P $SESSION" ]] || exit 99
+        echo attempt >> "$OUT/attempts"
+        case $(cat "$OUT/mode") in
+            retry)
+                if [[ $(wc -l < "$OUT/attempts") == 2 ]]; then echo 101 > "$OUT/fact"; echo healthy > "$OUT/view"; fi ;;
+            stale) : ;;
+            transport) touch "$OUT/STOP" ;;
+        esac
+    }
+    echo retry > "$OUT/mode"; echo - > "$OUT/fact"; echo awaiting > "$OUT/view"
+    p1b_establish_heartbeat old
+    [[ $(wc -l < "$OUT/attempts") == 2 ]]
+    echo stale > "$OUT/mode"; echo 101 > "$OUT/fact"; echo healthy > "$OUT/view"; : > "$OUT/attempts"
+    rc=0; (p1b_establish_heartbeat new) || rc=$?
+    [[ $rc == 11 && $(wc -l < "$OUT/attempts") == 5 && ! -e $OUT/STOP ]]
+    echo transport > "$OUT/mode"; : > "$OUT/attempts"
+    rc=0; (p1b_establish_heartbeat old) || rc=$?
+    [[ $rc == 13 && -e $OUT/STOP && $(wc -l < "$OUT/attempts") == 1 ]]
+    rm -- "$OUT/STOP"
+    N() { echo 'protection=held ownership=occupied phase=active session=wrong run=wrong observation=healthy'; }
+    echo stale > "$OUT/mode"; : > "$OUT/attempts"
+    rc=0; (p1b_establish_heartbeat new) || rc=$?
+    [[ $rc == 13 && -e $OUT/STOP && $(wc -l < "$OUT/attempts") == 1 ]]
+)
+[[ ! -e $tmp/REMOTE_CALLED ]]
+echo 'PASS P1-B bounded heartbeat establishment, stale healthy rejection, transport and identity stop (local fixtures)'
