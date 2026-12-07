@@ -139,7 +139,7 @@ while IFS='|' read -r id groups scope fn title; do
     [[ $scope == deferred ]] || declare -F "$fn" >/dev/null
 done <<< "$CASES"
 # All embedded remote Bash programs in cases.sh must parse independently.
-awk '/<<\047[A-Z]+\047/{split($0,a,"\047"); end=a[2]; file="'+"$tmp"+String.raw'/heredoc-"++n; next} end!="" {if($0==end){close(file);end="";next} print > file} END{if(end!="")exit 1}' "$here/cases.sh"
+awk -v dest="$tmp" '/<<\047[A-Z]+\047/{split($0,a,"\047"); end=a[2]; file=dest "/heredoc-" ++n; next} end!="" {if($0==end){close(file);end="";next} print > file} END{if(end!="")exit 1}' "$here/cases.sh"
 for f in "$tmp"/heredoc-*; do bash -n "$f"; done
 [[ ! -e $tmp/REMOTE_CALLED ]]
 echo 'PASS R10 exact plan, shared scopes, cold Held last, registered functions and remote syntax'
