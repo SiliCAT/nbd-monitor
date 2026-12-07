@@ -1,11 +1,11 @@
 # NBD v0.1.0 — 服务端管理员手册
 
-- 手册版本：v1.0（2026-12-06）
-- 产品版本：v0.1.0 / M1 Working Prototype
-- 适用代码：[c923c60050e419240ae24e6c3dd7ecede2d3fcac](https://github.com/SiliCAT/nbd-monitor/commit/c923c60050e419240ae24e6c3dd7ecede2d3fcac)
-- 配套：[客户端用户手册](CLIENT-USER-MANUAL.md) · [M1 冻结声明](M1-WORKING-PROTOTYPE.md) · [M2 准入台账](M2-QUALIFICATION-BACKLOG.md)
+- 手册版本：v1.1（2026-12-07）
+- 产品版本：v0.1.0 / M2 · R12 · P1 成果冻结
+- 适用代码：[b72dc699430b870bc46cbc18933e64ab2e6c4360](https://github.com/SiliCAT/nbd-monitor/commit/b72dc699430b870bc46cbc18933e64ab2e6c4360)
+- 配套：[客户端用户手册](CLIENT-USER-MANUAL.md) · [R12 产品冻结](R12-FREEZE-AND-QUALIFICATION.md) · [P1 收口](P1-B-RETEST-AND-P1-CLOSE-2026-12-07.md) · [M2 准入台账](M2-QUALIFICATION-BACKLOG.md)
 
-**适用范围：隔离实验。** M1 三种组合已通过代表性实机验收，M2 尚未准入；本手册不是 v0.0.9 的升级指南，也不是生产迁移或灾难恢复 SOP。以下命令按冻结版实际实现编写；示例的地址、端口、路径为新实验资源，请按现场替换，不在 R02/R05 保留的 Blocked 镜像上操作。新增安装示例经过源码对照，未作为新的实机部署轮次执行。
+**适用范围：隔离实验。** M1 三种交付组合已取得代表性实机证据，当前冻结产品完成 R11 Unlock 及 P1-A/P1-B 定向验收（E1/E2）；M2 最终资格仍 OPEN，未取得 E3 或生产准入。P2 的独立客户端、网络、持久 I/O/真实断电、物理 Boot、ARM64 及中央日志等转为长期专项研究；P3 的干净安装、迁移与回退仍待审核。本手册说明已实现的操作规范，不是 v0.0.9/M1 升级或灾难恢复 SOP。示例地址、端口、路径必须按实际批准的新实验资源替换；不得在历史保护样本（含 R02 10922、R04/R05 10935–37、R10/R11 保留的 11041、11052、11053、11078、11085）上擅自操作。安装示例按冻结源码审核，未作为本轮新的实机部署执行。
 
 ## 1. 管理员需要理解的产品
 
@@ -79,9 +79,11 @@ Observer 不是另一种 mode，而是 Managed 资源的独立观察安排。停
 
     git clone https://github.com/SiliCAT/nbd-monitor.git
     cd nbd-monitor
-    git checkout --detach c923c60050e419240ae24e6c3dd7ecede2d3fcac
+    git checkout --detach b72dc699430b870bc46cbc18933e64ab2e6c4360
     git rev-parse HEAD
     cat VERSION
+
+产品版本字符串仍为 0.1.0，与旧 M1 相同；以精确 Commit 和已安装文件内容（必要时 SHA256）区分底本，不以版本字符串单独判断部署一致性。下列安装清单适用于固定底本的全新实例，不是升级脚本。
 
 下面是全新服务端的逐文件安装示例。在目标主机上的上述 checkout 根目录运行。也可以从管理工作站将审核后的文件复制到目标主机的临时 staging 目录，再按相同清单 install。不要将整个 server/ 目录直接覆盖系统根目录。
 
@@ -148,6 +150,7 @@ Observer 不是另一种 mode，而是 Managed 资源的独立观察安排。停
 | N remove PORT | 退役登记及相应持久状态 | 合法静态窗口；不删除镜像 |
 | N publish PORT | 建立运行发布并开放 | Clear、Idle、事实完整、无未结束轮次 |
 | N unpublish PORT | 安全撤销发布 | Clear、Idle、无未结束轮次 |
+| N unlock PORT | 人工解除 Managed 持久保护 | 当前保护经管理员独立审核，满足 §10.3 的身份与原生边界；不是强制断开或自动发布 |
 | N list | 列出登记与需审核的残留 | Initialize 已建立 Epoch |
 | N show PORT | 单资源状态 | 同上 |
 | N check PORT | 与 show 同一只读入口 | 同上；不是 fsck 或修复 |
@@ -155,7 +158,7 @@ Observer 不是另一种 mode，而是 Managed 资源的独立观察安排。停
 
 PORT 为 1–65535 的十进制正整数且不能为 11120，不使用前导零。NAME 为 1–128 个英文字母、数字、下划线、点或连字符（区分大小写）。PATH 为绝对路径，建议简洁无空格、无链接、固定存储卷上的常规文件；实现检查常规文件及 dev/inode 冲突，不等于检查整个 QCOW2 依赖链或数据完整性。服务端固定 --format=qcow2 --shared=1。所有资源必须在外部遵守独占，不使用可能共享底层写入的镜像链，不在线替换文件、重命名或通过 qemu-img 修改镜像。
 
-request、export、finish、initialize、scan、observer-scan 为内部 systemd 入口或专项调试入口，不作为日常用户接口。R11 候选入口为 `unlock PORT`（root、非交互）；不启停 Socket。正式实机资格仍待验收，旧 M1 底本始终拒绝 Unlock。
+request、export、finish、initialize、scan、observer-scan 为内部 systemd 入口或专项调试入口，不作为日常用户接口。Unlock 为正式管理员入口，root 执行、非交互、只接受一个 PORT，不启停 Socket。R11 已取得代表性 E1/E2；旧 M1 底本拒绝 Unlock。完整适用矩阵仍 OPEN，详见 §10.3。
 
 ## 5. 从零交付一项 Native 资源
 
@@ -251,6 +254,9 @@ request、export、finish、initialize、scan、observer-scan 为内部 systemd 
 | Managed 已物理释放、待 Confirm | yes | held | idle | closing 或 ready / unavailable |
 | Managed 正常完成 | yes | clear | idle | finished / available（若其他事实合法） |
 | Managed 异常 | yes | blocked | occupied 或 idle | blocked 或旧 Epoch 无 phase / unavailable |
+| 遗留 Managed 保护 | yes | held 或 blocked | idle | - / unavailable，实际发布未建立 |
+| 同 Epoch 人工解除完成 | yes | clear | idle | released / available（原发布仍合法且其他事实完整） |
+| 遗留人工解除完成 | yes | clear | idle | - / unavailable（仍无实际发布） |
 
 - publish 是持久发布意图，不等于当前 socket 已开放。重启后 Blocked 可以仍是 yes，实际 gate=unknown、数据 socket 未启动。
 - protection=clear 不等于 available。必须结合 Ownership、Gate、Publication、service、socket、镜像身份。
@@ -259,6 +265,21 @@ request、export、finish、initialize、scan、observer-scan 为内部 systemd 
 - show/check/list 不调用 expire，不清保护，不生成业务结果；已经超过 deadline 但尚未裁定时可能仍显示 reserved/ready。list 顺序无保证，且可能展示未登记的权威残留（unknown）。不要把 Unknown 视为可删除。
 - mode 字段来自当前发布或归属快照，未发布 Modify 后可能仍显示旧归属 mode；定义以登记册为准，下一次 Publish 绑定新 mode。
 - 命令退出码 0 说明查询执行成功，不代表资源可用；应解析 status/reason 并结合实际 unit。
+
+### 7.1 Clear receipt：解除保护不等于正常退出
+
+持久资源档案中的 receipt_kind 说明对应保护如何解除；初始无解除回执时为 -。四种合法解除回执均已在当前底本取得代表性 E2：
+
+| receipt_kind | 含义 | 产生方式 |
+|---|---|---|
+| normal | 实际 Managed Run 双端正常完成 | 正常 Close/Confirm |
+| not_started | 未形成实际 Run 的预约合法结束 | 预约到期或合法未启动关闭 |
+| manual | 当前 Boot/Epoch 的失败轮次经人工审核解除 | Unlock |
+| legacy_unlock | 遗留 Boot/Epoch 的 Held/Blocked 经人工审核解除 | Unlock，旧 Run 未知时为 - |
+
+Clear 只描述当前持久保护，不代表上一轮正常结束；receipt 可能属于旧轮。必须核对 Resource ID 及 receipt_boot/epoch/publication/session/run，结合当前归属、发布和 Session/Run 档案。manual 不会改写历史 result=failed、reason、ended 或原始 Run 的 released=no；人工解除完成的旧 Session 可为 phase=released、handoff=done，而非 finished/normal。legacy_unlock 不复活旧 Session，不能要求存在旧运行期档案。
+
+### 7.2 Observer
 
 | observation | 意义 |
 |---|---|
@@ -269,7 +290,7 @@ request、export、finish、initialize、scan、observer-scan 为内部 systemd 
 | gap | 已记录缺口 |
 | unknown | 观察安排/身份/证据不完整，或尚未完成缺口审核 |
 
-观察是辅助状态；禁止以 healthy 代替核心安全判据，也不要以 gap 判定数据连接失败。
+观察是辅助状态；禁止以 healthy 代替核心安全判据，也不要以 gap 判定数据连接失败。Heartbeat 回复 active 表示该请求的 Core 身份及活跃状态得到确认，不保证本次 H 档案已写入；非阻塞观察采样允许跳过。长时间 Gap 不会自动终止 Core、解除保护或阻止正常退出；恢复合法心跳可在同一轮建立观察。R12/P1 已取得约 75 分钟未记录有效心跳后的恢复与正常退出证据（不是持续 I/O 压测）。旧 Run 的 H 写入及 Gap/Recovery 日志也可能迟到，必须按旧身份解释；P1-B 已验证受控迟到旧 H 写入不污染新 Core 或新 H。
 
 ## 8. 日常修改、停供与退役
 
@@ -322,8 +343,11 @@ Remove 不删除 QCOW2，不保证所有历史 Run/Session 目录随即消失；
 | Blocked / server_exit_unconfirmed | 查同轮 Run 原生退出事实和客户端 final，隔离镜像 |
 | Blocked / close_timeout | 即便原生 released=yes，仍缺有效 Confirm；保留保护 |
 | observation=gap/unknown | 核对观察预期、客户端 Observer、控制网络及观察日志；不得自动裁定或清保护 |
+| unlock_not_current_blocked / unlock_not_protected | 不符合当前轮解除资格或无须解除；不以重试/改状态规避 |
+| unlock_native_not_quiet / unlock_original_process_present | 原生静止事实不成立；保持隔离，查进程、unit、cgroup 与 TCP 队列 |
+| unlock_audit_* / clear_* / unlock_handoff_native_not_quiet | 审核或提交可能中断；保存现状和退出码，不开放、不盲目重试，见 §10.3 |
 
-未形成实际 Run 的预约超时可能合法 Clear（receipt_kind=not_started）；不是实际 Run 正常结束，也不是需要人工清除的 Blocked。真正 Blocked 必须先停止受影响资源的使用并保留现场。R11 候选可在管理员完整审核后使用 `nbd-server unlock PORT`；同 Epoch 必须是可信失败轮次及已结束的原生 Run，遗留 Held/Blocked 必须核对实际对象及当前空闲。先确保旧客户端已卸载/断开、不会重连、无其他写入者，并按需离线验证镜像；命令本身不能证明这些外部事实。拒绝时调查，不强制停止或清理。成功后原 Publication/Gate 保持；遗留未实际发布仍须正式 Publish。人工依据存于 resources/unlock/*.audit，原 Run 不改写，不能把凭据当作新授权。候选未获生产准入。不得回滚快照、删除 state、改 port/mode、重登记或通过重启规避保护。
+未形成实际 Run 的预约超时可能合法 Clear（receipt_kind=not_started）；不是实际 Run 正常结束，也不是需要人工清除的 Blocked。真正 Blocked 或遗留 Held 必须先隔离受影响资源并保留现场。已实现的人工解除业务见 §10.3；未知状态不能当作解除许可。不得回滚快照、删除 state、改 port/mode、重登记或通过重启规避保护。
 
 ### 10.2 现场采集
 
@@ -340,12 +364,83 @@ Remove 不删除 QCOW2，不保证所有历史 Run/Session 目录随即消失；
     sudo journalctl -b -u "nbd-export@$PORT.service" --no-pager
     sudo journalctl -b -u 'nbd-control@*.service' --no-pager
     sudo ss -lntp
+    sudo ss -H -ant "( sport = :$PORT )"
+    sudo systemctl show "nbd-export@$PORT.socket" \
+        -p ActiveState -p SubState -p Job -p Accept -p FlushPending
+    sudo systemctl show "nbd-export@$PORT.service" \
+        -p Job -p ControlGroup -p KillMode -p SendSIGKILL
     sudo cat /etc/nbd-server.conf
     sudo cat /run/nbd-server/boot
     sudo cat "/var/lib/nbd-server/resources/$PORT.state"
     sudo ls -la "/run/nbd-server/port-$PORT" "/run/nbd-server/port-$PORT/runs"
 
-若当前目录或文件不存在，这是诊断事实；不要创建。必要时读取 publication、ownership、current、相应 Session.state 和 runs/Run.state；不要执行或 source 这些文件。原始日志保存在受控位置，脱敏后交付，不包含无关用户数据。Journal 持久性取决于系统配置；本版本中央日志转发/完整回归另属 Q10，不假定已开通。
+若当前目录或文件不存在，这是诊断事实；不要创建。必要时读取 publication、ownership、current、相应 Session.state 和 runs/Run.state；不要执行或 source 这些文件。原始日志保存在受控位置，脱敏后交付，不包含无关用户数据。Journal 持久性取决于系统配置。关联事件须按其提供的 Resource ID、Boot/Epoch、Publication、Session、Run 等身份字段，并结合原始档案核对；并非每条日志都包含所有字段。仅凭端口或发生时间不能判定事件属于当前连接，迟到旧 H 日志不得覆盖当前 Run 健康解释。Unlock 成功日志 event=manual_unlock（遗留补同步可为 manual_unlock_resync）由管理 CLI 输出到 stderr，需由调用方保全，不能假定已进入 Journal 或中央接收端。当前底本中央日志实际交付与完整回归仍属 P2/Q10。
+
+
+### 10.3 人工解除保护（Unlock）
+
+Unlock 是管理员授权下的 Managed 保护解除业务，不是强制断开、文件系统修复、原生服务重启或发布命令。执行 `N unlock PORT` 即授权执行时该端口所对应的当前保护；它没有交互确认或预期 Session 参数。必须在独占管理窗口重新核对身份，禁止其他操作者和客户端同时改变目标。历史保留的研究样本不因本手册而获得解除授权。
+
+#### 10.3.1 判断能否解除
+
+| 当前对象 | 处理 |
+|---|---|
+| 普通 Clear（normal/not_started 或无回执） | 不适用 |
+| 同 Epoch 活跃或预约 Held | 拒绝；走正常生命周期或合法预约到期 |
+| 同 Epoch 可信 Blocked，原生 Run 已释放、Idle | 审核后可解除 |
+| 同 Epoch 可信 Blocked，原生 Run 已结束但保守 Occupied | 完整原生静止与外部审核后可解除 |
+| 遗留 Boot/Epoch Held 或 Blocked | 当前可信初始化、Idle，无旧运行期档案及实际发布，审核后可解除 |
+| Native 归属异常、未知身份、活动进程、冲突或损坏档案 | 不适用或拒绝 |
+
+原生审核还要求 Managed 定义与保护对象匹配、持久 publish=yes、镜像路径/身份与独占检查成立；同 Boot 核对 dev/inode，跨 Boot 不把旧 dev/inode 当作永久身份。当前 Epoch 的合法失败必须有完整、匹配的失败 Session 和真实已结束 Run，原 PID/start 已不再实际存活；合法原 Publication/Gate 保持存在，原生监听仍 listening，Accept=no/FlushPending=yes，队列为空。遗留路径必须无 current/publication、旧 Session/Run 及实际监听。程序检查 service 静止、PID、Job、cgroup（适用时）及 TCP 状态；除合法监听及 TIME-WAIT 外的冲突状态保守拒绝。未知 transition 或不完整权威事实拒绝。
+
+#### 10.3.2 执行前与执行后
+
+1. 隔离：协调旧客户端正常停止上层应用、卸载和断开，禁止重连（含自动挂载/自动连接）及任何其他镜像写入者。不要为制造空闲而强行杀进程或 stop 数据 Socket。
+2. 取证：按 §10.2 保存目标 Resource/Boot/Epoch/Publication/Session/Run、当前保护与原生退出、客户端 final/设备状态、实际 unit/队列，以及原始 Journal；遗留旧运行期事实不存在时如实记录。核对镜像真实路径、存储及身份；按需以独立安全的离线流程验证镜像和文件系统。程序不能证明外部安全事实，Unlock 不修复镜像。
+3. 授权：审核保护的原因及重新使用的风险，确认确实是批准解除的当前保护。继续保持独占管理和外部隔离；如果事实发生变化或未知，停止。
+4. 执行：仅在上述条件全部满足后，使用已经定义的 N 函数（§4）。PORT 必须替换为已审核的实际端口，不是历史测试端口。
+
+       N unlock "$PORT"
+       echo "UNLOCK_RC=$?"
+
+   保存命令完整 stdout/stderr 和退出码；非零或通信中断不宣称成功。不能自动重试。
+5. 验证：无论命令结果如何，先只读复核（如失败则保持隔离）。
+
+       N show "$PORT"
+       sudo cat "/var/lib/nbd-server/resources/$PORT.state"
+       sudo ls -ld /var/lib/nbd-server/resources/unlock
+       sudo ls -l /var/lib/nbd-server/resources/unlock
+       sudo systemctl status "nbd-export@$PORT.socket" "nbd-export@$PORT.service" --no-pager -l
+       sudo ss -H -ant "( sport = :$PORT )"
+
+   按本次保护身份找到对应 audit，核对原始保护与审核依据，保存原始记录。成功要求 protection=clear、ownership=idle、匹配的 manual 或 legacy_unlock receipt；同 Epoch 还须核对旧 Session phase=released/result=failed/handoff=done，原 reason/ended 及 raw Run 未被改写。遗留不要求旧 Session 存在。audit 存在不等于成功，Clear 单字段亦不足以证明完成。
+6. 重新交付：按下节独立判断发布及可用性。所有外部安全条件持续成立，管理员明确批准后才允许新的 Admission。新的连接不是恢复旧 Session。
+
+#### 10.3.3 Unlock 和 Publish 独立（方案 A）
+
+| 事实 | 同 Epoch 可信 Blocked 解除 | 遗留 Held/Blocked 解除 |
+|---|---|---|
+| 持久 publish | yes，保持 | yes，保持 |
+| Protection / Ownership | Clear / Idle | Clear / Idle |
+| Publication / Gate | 原合法 Publication、Gate 不变 | 无实际 Publication，Gate unknown |
+| 原生 Socket | 原 listening 不变 | 仍关闭 |
+| 正常完成 receipt_kind | manual | legacy_unlock |
+| 后续 | 其余条件成立即可合法新轮，无须再 Publish | 仍 unavailable；明确决定是否独立 Publish |
+
+遗留解除后即使 publish=yes/protection=clear，也不能按已开放交付（实测 show reason 可为 unknown，不能只认 not_published 字面值）。如批准重新交付，且独占、镜像、Clear/Idle 与其余准入条件全部满足，另行执行：
+
+    N publish "$PORT"
+    N show "$PORT"
+    sudo systemctl status "nbd-export@$PORT.socket" --no-pager
+
+核对新 Publication、gate=open、status=available 和实际 listening；不以手工启动 Socket 代替 Publish。若不需要继续发布，按合法 Unpublish 流程撤销持久意图。已经合法发布的同 Epoch 资源不需要为 Unlock 再次 Publish；不通过 Restart 改造发布。
+
+#### 10.3.4 失败与部分提交
+
+非零、超时、失联或未知事实均须保留现场并停止新连接。audit 可靠写入在人工归属/Session/Clear 处理之前；可能已有审核档案或局部状态变化，甚至 Clear 可见，但同步或 handoff 未完成。不能手工补写 receipt、改写 Run、删除 audit 或回滚保护。实现仅允许同一人工部分提交/遗留回执在身份、audit、原生事实和其他条件严格匹配时有限补完（含必要的重新同步）；不保证已成功的命令可以无限重放，也不授权处理新的保护。重新核对全部身份及外部事实、由管理员重新批准后才考虑同一目标的合法补完；无法证明则保持隔离并专项调查。
+
+R11 已实测四种人工解除（当前 Epoch 已释放/保守 Occupied、受控新 Epoch 遗留 Blocked/Held），以及活跃/预约 Held、普通 Clear、旧请求等拒绝；真实跨物理 Boot、断电及完整故障矩阵仍待 P2。此处是当前隔离实验操作规范，不是生产灾难恢复 SOP。
 
 ## 11. 管理文件与审计
 
@@ -353,6 +448,7 @@ Remove 不删除 QCOW2，不保证所有历史 Run/Session 目录随即消失；
 |---|---|
 | /etc/nbd-server.conf | 登记册；Add/Modify/Remove 写入 |
 | /var/lib/nbd-server/resources/PORT.state | 持久发布、保护、保护身份、原因、Clear receipt |
+| /var/lib/nbd-server/resources/unlock/*.audit | 人工审核历史记录；目录 root:root 0700、文件 root:root 0600；不是第二保护权威 |
 | /run/nbd-server/boot | Boot 与 Runtime Epoch |
 | /run/nbd-server/port-PORT/publication | 当前发布身份及 gate |
 | /run/nbd-server/port-PORT/ownership | 原生归属 |
@@ -370,15 +466,34 @@ Remove 不删除 QCOW2，不保证所有历史 Run/Session 目录随即消失；
     export = LABCORE
     mode = managed
 
-正常业务重点是同一 Resource/Boot/Epoch/Publication/Session/Run 对应的持久 protection=clear、receipt_kind=normal、receipt_session、receipt_run，以及 Session finished/normal/handoff=done 和 Run released=yes。不要只看单个字段；receipt 可能来自先前轮次。异常保留 protect_reason 及身份，不以最新一次其他资源的正常日志覆盖。
+正常业务重点是同一 Resource/Boot/Epoch/Publication/Session/Run 对应的持久 protection=clear、receipt_kind=normal、receipt_session、receipt_run，以及 Session finished/normal/handoff=done 和 Run released=yes。不要只看单个字段；receipt 可能来自先前轮次。异常保留 protect_reason 及身份，不以最新一次其他资源的正常日志覆盖。人工解除后的原保护依据由 audit 保全，不能从已清空的 protect_* 字段推断原来无故障。
+
+### 11.1 人工审核档案保留规范
+
+审核文件按原 Resource/Boot/Epoch/Publication/Session 和审核 Epoch 绑定，保存原保护/原因、镜像路径与 dev/inode、审核 Boot/Epoch、执行 UID 与 Unix 时间、原 Run/PID/start 及原生 result/code/status/released（遗留未知字段可为 -）。它记录人工审核与程序核对的依据，不是外部文件系统安全证明、成功 receipt 或新一轮授权。
+
+| basis | 含义 |
+|---|---|
+| native_released | 原生成功退出且已自动释放，人工解除仍缺的保护 |
+| manual_native_release | 原生失败/保守残留，经独立原生静止审核后人工释放归属；原 raw released 不改写 |
+| legacy_idle | 遗留保护在当前可信初始化中符合空闲及隔离条件 |
+
+按 R12 保留政策全量保留，禁止原地编辑、覆盖、按年龄自动删除；无 GC timer。即使 Clear 也可能有精确补完依赖，audit 存在不等于完成解除，不以 audit 文件数统计成功 Unlock 次数。纳入权限受控的持久备份与跨 Epoch/迁移 hash 审核；仅只读统计数量、实际占用与可用空间。目录不存在可能只是从未有人工审核，不手工创建。
+
+    sudo ls -ld /var/lib/nbd-server/resources/unlock
+    sudo find /var/lib/nbd-server/resources/unlock -maxdepth 1 -type f -name '*.audit' -printf '.' | wc -c
+    sudo du -sh /var/lib/nbd-server/resources/unlock
+    df -h /var/lib/nbd-server/resources
+
+只在目录存在且上述读取成功时解释统计结果（命令失败不是零记录）。若占用增长成为实际问题，另行审核离线归档、引用和可恢复性；须证明无补完依赖并获管理员批准，当前没有删除操作规范。
 
 ## 12. 停机、重启、备份与边界
 
 计划停机应先协调所有用户停止应用、卸载、停止原生 unit，核对 Managed normal 与服务器 Clear/Idle，保存运行期证据；对合法 Clear/Idle 资源按是否需要重启后自动开放决定 Unpublish。已经 Blocked 的资源继续隔离，不能为停机而强行解除。不要通过停止 Initialize 来管理数据服务，避免在使用中 restart/export/finish 或替换文件。
 
-受控容器重启已验收：新的 Epoch 下合法 Published/Clear 自动恢复，未发布 Clear 保持关闭，遗留 Blocked 不启动数据 socket。旧 Session 不恢复。新 Epoch 中 ownership=idle 不等于旧保护解除。宿主突然断电、活跃 Held 中断、部分提交恢复仍待 M2。重启后检查 Initialize、list、实际 socket、持久保护与已保存身份，再批准任何连接。
+普通 Initialize Service restart 已在 P1-A 验证同 Epoch、持久资源及四份 audit 保全；这不是宿主机重启，也不允许在活动连接期间任意 restart。受控容器重启已取得新 Epoch 的代表性证据：合法 Published/Clear 按 Initialize 既定规则恢复，未发布 Clear 保持关闭，遗留 Held/Blocked 不启动数据 socket，旧 Session 不恢复。新 Epoch ownership=idle 不等于旧保护解除；R11 已验证遗留 Held/Blocked 的合法 Unlock，但本次 Unlock 不自动恢复发布，见 §10.3。真实物理 Boot/断电、活跃 I/O 突断、持久 I/O 部分提交完整矩阵仍属 P2 长期研究。重启后检查 Initialize、list、实际 socket、持久保护与保存身份，再批准任何连接。
 
-备份是外部管理业务：协调静态窗口保存登记册、持久状态、观察配置、版本与 Journal，镜像按独立安全存储 SOP 处理。不能把旧备份覆盖当前权威状态当作解除保护。完整一致备份/恢复、旧版本迁移及回退尚无生产验收。禁止将本手册用于在线升级 v0.0.9。
+备份是外部管理业务：协调静态窗口保存登记册、持久状态（含全部 unlock/*.audit，保留属主权限及 hash）、观察配置、精确产品版本与 Journal/管理 CLI 原始回执，镜像按独立安全存储 SOP 处理。不能把旧备份覆盖当前权威状态当作解除保护。完整一致备份/恢复、旧版本迁移及回退尚无生产验收。禁止将本手册用于在线升级 v0.0.9。
 
 ## 13. 管理员日常最短流程
 
@@ -387,6 +502,6 @@ Remove 不删除 QCOW2，不保证所有历史 Run/Session 目录随即消失；
 3. Publish，show，交付 IP/端口/export/mode/观察安排。
 4. 使用中只读观察；用户先正常退出。
 5. 核对同轮结果、Clear/Idle；需要变更时 Unpublish。
-6. Modify/Remove 只在合法静态窗口；Blocked/Unknown 保留现场，交专项审核。
+6. Modify/Remove 只在合法静态窗口；Blocked/遗留 Held 保留现场，按 §10.3 完整审核后才考虑 Unlock；Unknown 不强行解除。重新交付须另核对实际发布与准入。
 
-进一步阅读：[R02](R02-LIVE-VALIDATION-2026-12-06.md)、[R04](R04-LIVE-VALIDATION-2026-12-06.md)、[R05](R05-LIVE-VALIDATION-2026-12-06.md) 真实验收，以及 [M2 台账](M2-QUALIFICATION-BACKLOG.md)。正式生产使用必须另行准入。
+进一步阅读：[R02](R02-LIVE-VALIDATION-2026-12-06.md)、[R04](R04-LIVE-VALIDATION-2026-12-06.md)、[R05](R05-LIVE-VALIDATION-2026-12-06.md) 历史实机，[R11 Unlock](R11-LIVE-VALIDATION-2026-12-07.md)、[P1-A](P1-A-LIVE-VALIDATION-2026-12-07.md)、[P1-B](P1-B-RETEST-AND-P1-CLOSE-2026-12-07.md) 当前底本回执，以及 [M2 台账](M2-QUALIFICATION-BACKLOG.md)。P2 长期研究不阻塞本操作手册收敛，但不豁免生产准入；P3 另行审批。

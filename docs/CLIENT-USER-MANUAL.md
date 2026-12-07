@@ -1,11 +1,11 @@
 # NBD v0.1.0 — 客户端用户手册
 
-- 手册版本：v1.0（2026-12-06）
-- 产品：v0.1.0 / M1 Working Prototype
-- 适用代码：[c923c60050e419240ae24e6c3dd7ecede2d3fcac](https://github.com/SiliCAT/nbd-monitor/commit/c923c60050e419240ae24e6c3dd7ecede2d3fcac)
-- 配套：[服务端管理员手册](SERVER-ADMIN-MANUAL.md) · [M1 冻结声明](M1-WORKING-PROTOTYPE.md)
+- 手册版本：v1.1（2026-12-07）
+- 产品：v0.1.0 / M2 · R12 · P1 成果冻结
+- 适用代码：[b72dc699430b870bc46cbc18933e64ab2e6c4360](https://github.com/SiliCAT/nbd-monitor/commit/b72dc699430b870bc46cbc18933e64ab2e6c4360)
+- 配套：[服务端管理员手册](SERVER-ADMIN-MANUAL.md) · [R12 产品冻结](R12-FREEZE-AND-QUALIFICATION.md) · [P1 收口](P1-B-RETEST-AND-P1-CLOSE-2026-12-07.md)
 
-**仅供隔离实验；尚未取得 M2 生产准入。** 本手册说明 Debian/Linux systemd 客户端的真实使用入口。示例设备 /dev/nbd0、地址 172.19.19.38、端口 11030/11031/11032、导出名称均为教学示例，不能直接连接保留的 R04/R05 故障资源；必须由管理员实际分配。Windows、网络根文件系统引导、自动挂载完整时序、其他发行版及在线迁移尚未全面验收。下列新增安装示例已与冻结源码对照，未单独实机重跑。
+**仅供隔离实验；尚未取得 M2 生产准入。** 当前冻结产品已完成 R11/P1 代表性 E1/E2 验收，客户端代码、Unit 和配置语法相对 M1 均未改变。本手册说明 Debian/Linux systemd 客户端的实际使用入口。示例设备 /dev/nbd0、地址 172.19.19.38、端口 11030/11031/11032、导出名必须由管理员实际分配，不得擅自连接历史保护样本。目标平台、独立客户端竞争、真实网络/断电等仍属 P2 长期研究；Windows、NBD Boot、自动挂载完整时序及其他发行版不因示例成为已验收组合。P3 干净安装、迁移和回退仍待审核。本轮安装示例按冻结代码复核，未单独实机重跑。
 
 ## 1. 用户拿到的是什么？
 
@@ -36,7 +36,7 @@ NBD 把服务端镜像交付为本地块设备，例如 /dev/nbd0。它可以承
 
 用户日常操作始终是原生 nbd@DEVICE.service，Managed 的 Admission 和 Finalize 由 drop-in 自动调用，不需要另运行 nbd-monitor admit 或 finalize。
 
-**重要：Core drop-in 安装于 nbd@.service.d，会作用于所有原生 nbd@ 实例。** 本冻结版没有按设备自动选择 Native/Managed 的用户配置功能。不要在安装全局 Core 的客户端上直接用同一模板接 Native 资源，也不要在连接期间删除 drop-in。需要同时使用两类资源时，M1 使用独立客户端实例；逐设备部署的兼容性另行审核。Managed 资源不能只靠原生 nbd-client 绕过 Admission。
+**重要：Core drop-in 安装于 nbd@.service.d，会作用于所有原生 nbd@ 实例。** 本冻结版没有按设备自动选择 Native/Managed 的用户配置功能。不要在安装全局 Core 的客户端上直接用同一模板接 Native 资源，也不要在连接期间删除 drop-in。需要同时使用两类资源时，当前冻结版仍使用独立客户端实例；逐设备部署的兼容性另行审核。Managed 资源不能只靠原生 nbd-client 绕过 Admission。
 
 ## 3. 环境准备
 
@@ -76,9 +76,11 @@ NBD 把服务端镜像交付为本地块设备，例如 /dev/nbd0。它可以承
 
     git clone https://github.com/SiliCAT/nbd-monitor.git
     cd nbd-monitor
-    git checkout --detach c923c60050e419240ae24e6c3dd7ecede2d3fcac
+    git checkout --detach b72dc699430b870bc46cbc18933e64ab2e6c4360
     git rev-parse HEAD
     cat VERSION
+
+产品版本字符串仍为 0.1.0，与旧 M1 相同；以精确 Commit 和已安装文件内容（必要时 SHA256）区分底本，不以版本字符串单独判断部署一致性。下列安装清单适用于固定底本的全新实例，不是升级脚本。
 
 在目标客户端、经过核验的 checkout 根目录，以下命令只用于干净实例。先确保所有 nbd@ 实例均无活跃连接，无任何其他项目 drop-in 或运行期状态；不覆盖用户已有 /etc/nbdtab。
 
@@ -277,7 +279,7 @@ final 为严格七行：
 
 正常轮次：Result=normal、Reason=-、Native=success、Device=disconnected，且原生事实一致。管理员侧应核对同 Session/Run 的 durable Clear receipt、handoff=done、Idle；如双方证据矛盾，停止重用。异常轮次即使 Native=success、Device=disconnected、STOP_RC=0，也可能 Result=failed，例如 server_exit_unconfirmed 或 close_timeout。**设备断开不等于业务安全退出。**
 
-若缺失 final、身份不符、result=failed、unit 失败或设备仍非 0B，不得以 restart 或直接 nbd-client -d 修复，不得重连。记录时间和证据，请管理员检查。客户端无法单凭本地失败判定服务器是否已正常提交；服务器可能已 Clear 而最后回复丢失，也可能仍 Held/Blocked。
+若缺失 final、身份不符、result=failed、unit 失败或设备仍非 0B，不得以 restart 或直接 nbd-client -d 修复，不得重连。记录时间和证据，请管理员检查。客户端无法单凭本地失败判定服务器是否已正常提交；服务器可能已 Clear 而最后回复丢失，也可能仍 Held/Blocked。不要自行重放 Confirm 或要求服务器把失败改写为正常。管理员合法 Unlock 可解除持久保护，但不会改写原 failed 结果或本地历史 final；历史失败仍是故障证据。若服务器已可信正常 Clear，也不需要为了客户端失败再 Unlock。后续是否允许重新使用由管理员审核，按 §11 执行。
 
 ### 9.2 退出需要多久？
 
@@ -291,7 +293,7 @@ final 为严格七行：
     systemctl status nbd-monitor@nbd0.service --no-pager
     sudo journalctl -b -u nbd-monitor@nbd0.service --no-pager -n 50
 
-正常会出现 heartbeat_bound（本轮可信 Run 绑定），正常心跳不逐条日志输出。管理员侧 show 可显示 healthy。客户端服务 active 只表示进程存活，不保证服务器已经记录心跳。客户端 report 只显示可用性，不显示 observation。
+正常会出现 heartbeat_bound（本轮可信 Run 绑定），正常心跳不逐条日志输出。管理员侧 show 可显示 healthy。客户端服务 active 只表示进程存活，不保证服务器已经记录心跳。客户端 report 只显示可用性，不显示 observation。即使单次 Heartbeat 得到 active 回复，服务端非阻塞观察采样仍可能未写入；不要求用户手工补发心跳。
 
 人工停止观察：
 
@@ -299,24 +301,29 @@ final 为严格七行：
     systemctl status nbd@nbd0.service --no-pager
     lsblk -o NAME,SIZE,MOUNTPOINTS /dev/nbd0
 
-原生连接应该独立继续；观察预期仍为 yes，服务端可能记录 Gap。恢复时再次 start Observer，管理员检查 Recovery。不能通过停止观察取消服务器安排；需要改变安排由管理员在合法静态窗口执行。
+原生连接应该独立继续；观察预期仍为 yes，服务端可能记录 Gap。恢复时再次 start Observer，管理员检查 Recovery。长时间 Gap 不会自动终止 Core 或解除保护，合法心跳可在原 Session/Run 恢复；P1 已取得代表性实机证据（不是所有网络故障均可如此恢复）。不要因 Gap 自行 restart 原生 nbd@ 服务。不能通过停止观察取消服务器安排；需要改变安排由管理员在合法静态窗口执行。
 
 原生 stop 后 Observer 可以继续存活等待下一轮，不发送已停止轮次的心跳。若不再需要运行，可独立 stop；不想下一次自动拉起时再 disable：
 
     sudo systemctl stop nbd-monitor@nbd0.service
     sudo systemctl disable nbd-monitor@nbd0.service
 
-disable 不解除连接，也不改服务端观察预期。R04/R05 已实测 Observer 缺失、停止、长时间恢复及 H 锁隔离；并非所有 Observer 崩溃/网络故障均已验收。
+disable 不解除连接，也不改服务端观察预期。R04/R05 与 P1 已取得观察缺失、停止、恢复及旧轮观察不污染新轮的代表性实机证据；并非所有 Observer 崩溃/网络故障均已验收。
 
 ## 11. 再次连接、改资源与计划关机
 
 ### 再次连接
 
-只有旧轮已经正常结束、设备安全空闲且管理员确认资源可用时，才可以再次执行 systemctl start。Managed 会生成新的 Native Invocation 与 Session，Server Run 也随新的实际导出生成；旧 final/binding 不能当作新轮结果。不需要人工删除 /run/nbd-monitor。
+再次连接有两条合法路径：
+
+- 正常结束：本轮退出证据可信、设备安全空闲，管理员确认资源可用。
+- 异常结束或结果未知：保留证据、保持隔离；管理员核对双端事实、实际镜像和必要的数据完整性，若存在符合条件的保护则由管理员执行合法 Unlock，必要时另行 Publish；若无需解除则按实际可信状态处理。只有管理员明确批准重新使用、实际资源可用且设备安全空闲后，才可重新连接。
+
+两条路径均使用原来的 systemctl start nbd@nbd0.service；Managed 可先 report，但 report available 不替代管理员对异常轮次的批准。Managed 会生成新的 Native Invocation 与 Session，Server Run 随新的实际导出生成，不恢复旧会话。旧 final/binding 不能当作新轮结果，不需要也不得人工删除 /run/nbd-monitor。对于 Native 异常，仍由管理员审核真实 Release 与外部安全条件，不适用 Managed Unlock。
 
 ### 切换目标
 
-先完成第 9 节，核对旧轮；在安全空闲状态编辑 /etc/nbdtab，按管理员分配修改 host、port、export，重新 report/start。同一客户端安装 Core 后不能直接改为 Native 映射。切换 Native 与 Managed 应选择各自独立客户端实例。没有正式在线升级/回退流程。
+先完成第 9 节，核对旧轮；若旧轮异常或未知，先按本节重新使用的审核要求处理，不能通过更换映射规避未解决的旧保护。在安全空闲状态编辑 /etc/nbdtab，按管理员分配修改 host、port、export，重新 report/start。同一客户端安装 Core 后不能直接改为 Native 映射。切换 Native 与 Managed 应选择各自独立客户端实例。没有正式在线升级/回退流程。
 
 ### 计划关机或重启客户端
 
@@ -363,7 +370,7 @@ Managed 另采集：
     sudo cat "/run/nbd-monitor/$DEV/final"
     sudo /usr/local/libexec/nbd-monitor report "$DEV"
 
-文件缺失也是证据，不要补造。report 失败可记录 stderr/退出码，仍不得自动重连。向管理员提交时间、数据端口、Native Invocation、Session、Run、原生 device 状态、final 与对应 Journal，区分当前轮和历史轮。
+文件缺失也是证据，不要补造。report 失败可记录 stderr/退出码，仍不得自动重连。向管理员提交时间、数据端口、Native Invocation、Session、Run、原生 device 状态、final 与对应 Journal，区分当前轮和历史轮。异常或结果未知时停止上层使用，保持不重连（包括自动连接/挂载），配合管理员核对旧客户端已断开及外部写入者；不要自行执行服务端管理命令。管理员明确批准后按 §11 建立新轮，并继续保存原失败证据。
 
 ## 13. 客户端文件与命令索引
 
@@ -408,6 +415,6 @@ Managed 保存本轮身份，然后：
     lsblk /dev/nbd0
     sudo nl -ba /run/nbd-monitor/nbd0/final
 
-Native 跳过 report 和 final，另核对服务端 Release；无文件系统挂载的场景跳过 umount，但仍需关闭全部使用者。只有同轮真实正常结果才允许继续；异常立即保留证据。任何时候不得以 Observer healthy、systemctl stop 返回 0、0B、重启或手工修改档案替代业务裁定。
+Native 跳过 report 和 final，另核对服务端 Release；无文件系统挂载的场景跳过 umount，但仍需关闭全部使用者。正常退出须有同轮真实正常结果；异常立即保留证据、停止重连，待管理员审核并明确批准后按 §11 重新准入。任何时候不得以 Observer healthy、systemctl stop 返回 0、0B、重启或手工修改档案替代业务裁定。
 
-生产使用与升级必须等待 M2；管理员职责、合法静态窗口和持久保护见 [服务端管理员手册](SERVER-ADMIN-MANUAL.md)。
+生产使用与升级仍须取得适用 E3 和正式批准；管理员职责、合法静态窗口和持久保护见 [服务端管理员手册](SERVER-ADMIN-MANUAL.md)。
