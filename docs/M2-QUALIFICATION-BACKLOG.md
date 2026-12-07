@@ -1,6 +1,6 @@
 # NBD v0.1.0 — M2 Production Qualification Backlog
 
-日期：2026-12-07；状态：**OPEN / R12 成果冻结，R11 Unlock E2 通过，未获生产准入。**  
+日期：2026-12-07；状态：**OPEN / R12 产品冻结，P1 原定工作完成，未获生产准入。**  
 基准：[M1 冻结声明](M1-WORKING-PROTOTYPE.md)，产品 SHA c923c60050e419240ae24e6c3dd7ecede2d3fcac。权威范围来自 [实施与验收计划 §10、§11](IMPLEMENTATION-AND-VALIDATION.md) 及 [技术约束](TECHNICAL-CONSTRAINTS.md)。本台账更新已获证据与剩余准入条件，不重新定义 K 或业务契约，也不承诺全部专题在一个轮次完成。
 
 ## 1. Q01～Q12 准入台账
@@ -81,3 +81,6 @@ R05 三份保护仍携带旧 Epoch e906ae3975b44474a6b87a50aa50bf84，重启后�
 
 
 [P1-B 首次实机及调查回执](P1-B-LIVE-VALIDATION-2026-12-07.md)：Q03 reverse PASS，Q08 late snapshot FAIL（尚未进入受控竞争）；长时间 Gap 后 5/5 实际观察恢复、双端 normal 和 No/Clear/Idle 退役。累计42 PASS、34不同通过用例（当前 pin 9项实机），不另计调查回执。Q08 有界前置 Heartbeat 修订仅工具，待单项实机复验。全部 Q OPEN。
+
+
+[P1-B 定向复验及 P1 收口](P1-B-RETEST-AND-P1-CLOSE-2026-12-07.md)：11096 Q08 late snapshot PASS（实际旧 H 迟到写入，新 Core hash、新 H last_cs/source 不变，正常退役）。累计43 PASS、35不同通过用例，当前 pin 10项实机；原 FAIL 保留，P1-A/P1-B 原定工作完成。P2/P3 待适用范围、平台及授权确认；所有 Q OPEN，E3 与原延期门槛不取消。
