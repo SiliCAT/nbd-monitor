@@ -1,6 +1,6 @@
 # Q07 · 极简 Unlock — R11 实施设计 v0.4
 
-状态：2026-12-06 已确认被动审核策略，进入实现及确定性验收。依据 [R09](R09-LIVE-VALIDATION-2026-12-06.md)、[R10](R10-LIVE-VALIDATION-2026-12-06.md)、C-B04-05/06、K-P-06、D07–D16。主动 Restart/transition 研究保留在 [v0.3 冻结版本](https://github.com/SiliCAT/nbd-monitor/blob/298ad5f7760ad2346891d83299ddad43128c98b9/docs/M2-UNLOCK-DESIGN-DRAFT.md)，不实施。现有 transition 存在即拒绝。
+状态：R11 实施及代表性实机验收通过；2026-12-07 R12 用户确认方案 A，冻结该产品底本。依据 [R09](R09-LIVE-VALIDATION-2026-12-06.md)、[R10](R10-LIVE-VALIDATION-2026-12-06.md)、C-B04-05/06、K-P-06、D07–D16。主动 Restart/transition 研究保留在 [v0.3 冻结版本](https://github.com/SiliCAT/nbd-monitor/blob/298ad5f7760ad2346891d83299ddad43128c98b9/docs/M2-UNLOCK-DESIGN-DRAFT.md)，不实施。现有 transition 存在即拒绝。
 
 ## 1. 不变业务原则
 
@@ -31,3 +31,7 @@ R11 不关闭 Q07，不直接生产部署；原 Q03 独立客户端、Q02 断电
 ## 5. R11 实施回执
 
 产品候选 b72dc699430b870bc46cbc18933e64ab2e6c4360，两个原有服务端业务脚本；客户端、unit、期限、资源 schema 不变。CI 47744796633/job146384025407 全部通过，旧16 + 新16 = 32个 E1 夹具 PASS。实际 `ss`/systemd/cgroup 审核及四项正负实机用例待验证。`ss -H -ant` 只允许原合法零队列监听和 TIME-WAIT；包括 SYN/FIN 等其他 TCP 状态保守拒绝，不以进程消失证明外部安全。人工日志在 CLI stderr（systemd 或调用者收集）；尚未完成中央日志交付专项，不能声称已送达中央。不得自动删除 audit。新安装 pin 与实机准入见 [R11](R11-UNLOCK-QUALIFICATION.md)。
+
+## 6. R12 最终裁定
+
+[R11 E2 回执](R11-LIVE-VALIDATION-2026-12-07.md) 4/4 PASS。方案 A：同 Epoch 保持原发布；遗留未发布资源 Unlock 后仍未发布，管理员独立执行 Publish。不自动恢复发布、不把两个业务合并为事务。原生 Socket Restart/transition 继续封存。审核档案长期保留策略及剩余准入见 R12 文档；不自动删除。

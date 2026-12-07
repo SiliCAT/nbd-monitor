@@ -157,3 +157,17 @@ bash "$here/deploy-r11-lab.sh" --help > "$tmp/deploy-help"
 grep -q 'read-only' "$tmp/deploy-help"
 [[ ! -e $tmp/REMOTE_CALLED ]]
 echo 'PASS R11 deploy syntax and no remote help'
+
+# R12: test actual uncertain transport wrapper with an isolated fake timeout.
+# Do not shadow timeout for other qualification tests.
+(
+    mkdir "$tmp/transport"
+    OUT="$tmp/transport"
+    # Call real common.sh functions in a fresh shell (S/C are mocked above).
+    bash -c 'set -euo pipefail; source "$1"; OUT=$2; timeout() { return 124; }; rc=0; S systemctl start nbd-control.socket 2>"$OUT/err" || rc=$?; [[ $rc == 124 && -e $OUT/STOP ]]; grep -Fq "rc=124 command=systemctl start nbd-control.socket" "$OUT/err"' bash "$here/lib/common.sh" "$OUT"
+)
+grep -q -- '--verify-current' "$tmp/deploy-help"
+rc=0
+bash "$here/deploy-r11-lab.sh" --verify-current --execute > "$tmp/deploy-invalid" 2>&1 || rc=$?
+[[ $rc == 2 && ! -e $tmp/REMOTE_CALLED ]]
+echo 'PASS R12 transport diagnostic, STOP preservation and verify-only CLI exclusion'

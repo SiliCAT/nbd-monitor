@@ -5,11 +5,13 @@ set -euo pipefail
 export LC_ALL=C GIT_PAGER=cat
 umask 077
 execute=0
+verify_current=0
 case "$#:$*" in
     0:) ;;
     1:--execute) execute=1 ;;
-    1:--help|1:-h) echo 'deploy-r11-lab.sh [--execute] (default read-only fixed-lab preflight)'; exit 0 ;;
-    *) echo 'usage: deploy-r11-lab.sh [--execute]' >&2; exit 2 ;;
+    1:--verify-current) verify_current=1 ;;
+    1:--help|1:-h) echo 'deploy-r11-lab.sh [--execute|--verify-current] (default read-only fixed-lab preflight)'; exit 0 ;;
+    *) echo 'usage: deploy-r11-lab.sh [--execute|--verify-current]' >&2; exit 2 ;;
 esac
 HERE=$(cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
@@ -25,12 +27,37 @@ flock -xn 9 || die 'another local qualification/deployment holds lab lock'
 OUT=$(mktemp -d /tmp/NBD-R11-DEPLOY.XXXXXXXX); readonly OUT; export OUT
 CASE=R11-DEPLOY
 echo "Evidence directory: $OUT"
+# R12 F01: record last attempted phase and actual exit status; do not recover
+# automatically. The old evidence directory is never reused or modified.
+phase=setup
+deployment_exit() {
+    local rc=$?
+    trap - EXIT
+    printf 'DEPLOY_EXIT phase=%s rc=%s stop=%s\n' "$phase" "$rc" "$([[ -e $OUT/STOP ]] && echo yes || echo no)" | tee -a "$OUT/phases.log" >&2 || :
+    if ((rc!=0)); then echo "Deployment incomplete; inspect $OUT, do not blindly rerun or start units." >&2; fi
+    exit "$rc"
+}
+trap deployment_exit EXIT
+mark_phase() {
+    phase=$1
+    printf '%(%FT%T%z)T PHASE %s\n' -1 "$phase" | tee -a "$OUT/phases.log" >&2
+}
+mark_phase preflight
+candidate=$OLD
+if ((verify_current)); then candidate=$PRODUCT; fi
 set +e
-( set -euo pipefail; preflight "$OLD"; quiet_shared ) > "$OUT/preflight.log" 2>&1
+( set -euo pipefail; preflight "$candidate"; quiet_shared ) > "$OUT/preflight.log" 2>&1
 rc=$?
 set -e
 cat "$OUT/preflight.log"
-((rc==0)) && [[ ! -e $OUT/STOP ]] || die 'old lab preflight failed; inspect evidence'
+((rc==0)) && [[ ! -e $OUT/STOP ]] || die 'lab preflight failed; inspect evidence'
+if ((verify_current)); then
+    mark_phase verify_current_authority
+    all_persistent > "$OUT/authority.current"
+    mark_phase verify_current_complete
+    echo "R11_VERIFY_CURRENT_PASS product=$PRODUCT evidence=$OUT (read-only; not a retroactive deployment receipt)"
+    exit 0
+fi
 # Require all data entrances closed; even published Clear/idle is NOT sufficient
 # for the two-file replacement window. No legal active or reserved resource.
 quiet_install_window() {
@@ -56,10 +83,13 @@ while read -r u _; do
 done <<< "$units"
 QUIET
 }
+mark_phase quiet_window
 quiet_install_window || die 'data/control native window not quiet'
+mark_phase snapshot_before
 all_persistent > "$OUT/authority.before"
 echo "PLAN old=$OLD new=$PRODUCT target=$SERVER; two server scripts only; no unit/config/client/state changes"
-if ((execute==0)); then echo 'Read-only preflight PASS; no remote file written or service changed.'; exit 0; fi
+if ((execute==0)); then mark_phase plan_complete; echo 'Read-only preflight PASS; no remote file written or service changed.'; exit 0; fi
+mark_phase stage
 stage=$(S mktemp -d /usr/local/libexec/.nbd-r11.XXXXXXXX)
 [[ $stage =~ ^/usr/local/libexec/\.nbd-r11\.[a-zA-Z0-9]{8}$ ]] || safety 'unexpected staging path'
 printf 'stage=%s\n' "$stage" | tee "$OUT/stage"
@@ -70,6 +100,7 @@ new_r=$(git show "$PRODUCT:server/usr/local/libexec/nbd-resource.sh" | sha256sum
 S bash -c 'umask 077; cat > "$1"' bash "$stage/nbd-server" < server/usr/local/libexec/nbd-server
 S bash -c 'umask 077; cat > "$1"' bash "$stage/nbd-resource.sh" < server/usr/local/libexec/nbd-resource.sh
 free_client && observer_off && quiet_install_window || safety 'window changed after staging'
+mark_phase replace
 echo 'Begin replacement; if interrupted, do not start control/scan until both hashes and authority are verified.'
 # No product state mutation; control/scan stay stopped if replacement fails.
 S bash -se -- "$stage" "$old_s" "$old_r" "$new_s" "$new_r" <<'INSTALL'
@@ -107,11 +138,18 @@ sync -- "$base/nbd-server" "$base/nbd-resource.sh" "$base"
 echo "FILES_REPLACED backups=$stage; control/scan still paused"
 INSTALL
 [[ ! -e $OUT/STOP ]] || safety 'replacement transport uncertain'
+mark_phase verify_code
 verify_code || safety 'new full code verification failed; keep control/scan paused'
+mark_phase snapshot_after
 all_persistent > "$OUT/authority.after"
+mark_phase compare_authority
 cmp -s "$OUT/authority.before" "$OUT/authority.after" || safety 'persistent authority changed; keep control/scan paused'
-S systemctl start nbd-control.socket nbd-scan.timer
+mark_phase restore_control_scan
+S systemctl start nbd-control.socket nbd-scan.timer || safety 'control/scan start failed or uncertain; inspect native Job and journal'
+mark_phase capture_installed
 installed_hashes > "$OUT/installed.sha256"
+mark_phase final_guard
 guard_shared
 free_client && observer_off || safety 'client state changed'
+mark_phase complete
 echo "R11_DEPLOY_PASS product=$PRODUCT backups=$stage evidence=$OUT"

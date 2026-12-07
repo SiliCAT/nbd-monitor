@@ -141,3 +141,7 @@ R09 推荐计划（四项工具代表性回归、四项新增业务、两项 NQ�
 ## 12. R11 产品候选定向验收（新 pin）
 
 [部署及定向验收](../../docs/R11-UNLOCK-QUALIFICATION.md)。产品 pin 改为 b72dc699430b870bc46cbc18933e64ab2e6c4360，原 M1 安装不通过预检，不能跳过。R11 仅修改两份服务端业务文件，需在专用实验环境按文档安全部署。新增四项 Q07：REFUSE、UNLOCK-IDLE、UNLOCK-OCCUPIED、LEGACY，共5个新资源。仅本次分配 ledger 的新资源允许真正人工解除，不触及历史8份保护。Q07-LEGACY 末项需 --shared；已固定11085 Held 仅在精确身份/hash、legacy、无当前/发布/监听且其他原生安静条件下允许共享窗口，不允许其他 Held。仍有8个延期；Q07-RECOVERY 代表剩余矩阵及另行授权的历史样本，不等于四项已覆盖全部。CI 32 E1 PASS，不等于 E2。禁止生产部署。
+
+## 13. R12 冻结
+
+[R11 实机回执](../../docs/R11-LIVE-VALIDATION-2026-12-07.md) 4 PASS，5/5 COMPLETE；[R12 冻结](../../docs/R12-FREEZE-AND-QUALIFICATION.md) 产品 pin 不变。F01 工具阶段诊断及 `deploy-r11-lab.sh --verify-current` 只读验证；不重复部署、不重跑33项历史用例。适用的最终候选回归、剩余平台及故障矩阵待安排。

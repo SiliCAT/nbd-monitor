@@ -1,6 +1,6 @@
 # R11 — 极简 Unlock 候选部署与定向实机验收
 
-状态：产品候选 b72dc699430b870bc46cbc18933e64ab2e6c4360（仅两个服务端业务脚本变更），32 项确定性夹具 CI 47744796633 PASS，未获 E2 或生产资格。R10 7 PASS 原现场与历史8份保护固定守卫；[设计 v0.4](M2-UNLOCK-DESIGN-DRAFT.md)。R11 不是重复 R07/R09/R10 全量；不实施 Restart/transition。
+状态：产品候选 b72dc699430b870bc46cbc18933e64ab2e6c4360（仅两个服务端业务脚本变更），32 项确定性夹具 CI 47744796633 PASS，R11 已取得 E2（见正式回执），未获生产资格。R10 7 PASS 原现场与历史8份保护固定守卫；[设计 v0.4](M2-UNLOCK-DESIGN-DRAFT.md)。R11 不是重复 R07/R09/R10 全量；不实施 Restart/transition。
 
 ## 1. 四项新实机候选
 
@@ -49,3 +49,7 @@
     bash tests/qualification/run.sh --case "$CASES" --execute --shared
 
 如前采集 allocations/results/evidence.tsv、每端口原始事实、原始日志、审核记录与跨 Epoch 前快照。保留完整结果，失败不机械重跑，不操作旧样本；任何新故障/不确定优先按原始证据分析。中央日志实际交付、真实 Boot/掉电及全矩阵仍延期。
+
+## 4. R12 部署异常收口
+
+历史部署目录 `/tmp/NBD-R11-DEPLOY.n2ULPn7m` 保留：两脚本已替换、authority.before/after 一致，Control/Scan 暂停，STOP 约240秒后出现。实际失败命令及 rc 未保存，不断言根因；管理员核对后手动启动两单元，R11 全部通过。R12 增加阶段/退出码记录及只读 `bash tests/qualification/deploy-r11-lab.sh --verify-current`，验证当前已安装候选、历史守卫和空闲共享窗口；不声称补造原部署成功回执，不重用旧目录，不自动启动或回退。此次无需重新部署。

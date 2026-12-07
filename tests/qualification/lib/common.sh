@@ -14,8 +14,18 @@ safety() { echo "SAFETY STOP: $*" >&2; touch "$OUT/STOP"; exit 13; }
 # Timeouts only protect test orchestration, never replace product deadlines.
 # On uncertain remote execution stop new mutations, because a remote child may survive.
 transport_result() { local rc=$1; if [[ $rc == 124 || $rc == 137 || $rc == 255 ]]; then touch "$OUT/STOP"; fi; return "$rc"; }
-S() { local rc=0; timeout 240s incus exec "$SERVER" -- "$@" || rc=$?; transport_result "$rc"; }
-C() { local cmd rc=0; printf -v cmd '%q ' sudo -n "$@"; timeout 240s "${SSH[@]}" "$cmd" || rc=$?; transport_result "$rc"; }
+# Print exact failed transport invocation (arguments only, never heredoc data).
+# Ordinary product refusals are not transport failures.
+transport_diagnostic() {
+    local rc=$1 target=$2; shift 2
+    if [[ $rc == 124 || $rc == 137 || $rc == 255 ]]; then
+        printf 'TRANSPORT_UNCERTAIN target=%s rc=%s command=' "$target" "$rc" >&2
+        printf '%q ' "$@" >&2
+        printf '\n' >&2
+    fi
+}
+S() { local rc=0; timeout 240s incus exec "$SERVER" -- "$@" || rc=$?; transport_diagnostic "$rc" "$SERVER" "$@"; transport_result "$rc"; }
+C() { local cmd rc=0; printf -v cmd '%q ' sudo -n "$@"; timeout 240s "${SSH[@]}" "$cmd" || rc=$?; transport_diagnostic "$rc" "$CLIENT" "$@"; transport_result "$rc"; }
 N() { S "$SRV" "$@"; }
 sid() { tr -d '-' < /proc/sys/kernel/random/uuid; }
 field() { S sed -n "s/^$2=//p" "$1"; }

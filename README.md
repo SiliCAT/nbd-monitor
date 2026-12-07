@@ -1,14 +1,14 @@
 # nbd-monitor
 
-**开发分支 iteration/v0.1.0 — M1 工作原型已冻结（c923c60）；M2 尚未准入，不用于生产。**
+**开发分支 iteration/v0.1.0 — R12 成果冻结（R11 产品 b72dc69）；M2 尚未准入，不用于生产。**
 
 本分支目标版本 `0.1.0`。新架构、实施计划及本轮实验入口见 [实施路线](docs/IMPLEMENTATION-AND-VALIDATION.md)、[R01 实验部署](docs/R01-EXPERIMENTAL-DEPLOYMENT.md)、[R02 实机验收成果](docs/R02-LIVE-VALIDATION-2026-12-06.md)、[R03 实验部署及修订](docs/R03-EXPERIMENTAL-DEPLOYMENT.md)、[R04 实机回执](docs/R04-LIVE-VALIDATION-2026-12-06.md)、[R05 实机回执](docs/R05-LIVE-VALIDATION-2026-12-06.md)。
 
-阶段正式成果：[M1 工作原型冻结声明](docs/M1-WORKING-PROTOTYPE.md) · [M2 生产准入台账](docs/M2-QUALIFICATION-BACKLOG.md)。冻结代码 SHA 为 `c923c60050e419240ae24e6c3dd7ecede2d3fcac`；文档归档提交不替代实测底本。原 v0.0.9 说明保留作历史基线，不适用于本分支的持久状态、发布、解锁及 Observer 部署。
+阶段正式成果：[M1 工作原型冻结声明](docs/M1-WORKING-PROTOTYPE.md) · [M2 生产准入台账](docs/M2-QUALIFICATION-BACKLOG.md)。M1 历史底本 `c923c60050e419240ae24e6c3dd7ecede2d3fcac`；当前冻结产品 `b72dc699430b870bc46cbc18933e64ab2e6c4360`，见 [R12](docs/R12-FREEZE-AND-QUALIFICATION.md)；文档归档提交不替代实测底本。原 v0.0.9 说明保留作历史基线，不适用于本分支的持久状态、发布、解锁及 Observer 部署。
 
 M2 工程总指导：[M2 成熟度提升与生产准入实施规范 v0.1](docs/M2-IMPLEMENTATION-SPEC.md)（测试前置、广覆盖、集中收敛、滚动回归；优先现有主平台，少轮次执行）。
 
-R06 自动化测试资产：[执行入口及 R07 首轮清单](tests/qualification/README.md)。仅显式 --execute 访问固定 L1 实验平台；[R07 实机回执](docs/R07-LIVE-VALIDATION-2026-12-06.md) 16 PASS；R08 扩充测试资产及 [Unlock 专项设计草案](docs/M2-UNLOCK-DESIGN-DRAFT.md)；[R09 实机回执](docs/R09-LIVE-VALIDATION-2026-12-06.md) 10 PASS、20/20 采集回执；[R10](docs/R10-LIVE-VALIDATION-2026-12-06.md) 7 PASS、8/8；R11 [极简 Unlock v0.4](docs/M2-UNLOCK-DESIGN-DRAFT.md) 已实施候选，E1 通过，待 [定向实机验收](docs/R11-UNLOCK-QUALIFICATION.md)，未获生产准入。
+R06 自动化测试资产：[执行入口及 R07 首轮清单](tests/qualification/README.md)。仅显式 --execute 访问固定 L1 实验平台；[R07 实机回执](docs/R07-LIVE-VALIDATION-2026-12-06.md) 16 PASS；R08 扩充测试资产及 [Unlock 专项设计草案](docs/M2-UNLOCK-DESIGN-DRAFT.md)；[R09 实机回执](docs/R09-LIVE-VALIDATION-2026-12-06.md) 10 PASS、20/20 采集回执；[R10](docs/R10-LIVE-VALIDATION-2026-12-06.md) 7 PASS、8/8；R11 [极简 Unlock v0.4](docs/M2-UNLOCK-DESIGN-DRAFT.md) 已实施并通过 [R11 定向实机验收](docs/R11-LIVE-VALIDATION-2026-12-07.md)（4 PASS、5/5 COMPLETE），未获生产准入。
 
 使用手册（M1 实验版）：[服务端管理员手册](docs/SERVER-ADMIN-MANUAL.md) · [客户端用户手册](docs/CLIENT-USER-MANUAL.md)。
 

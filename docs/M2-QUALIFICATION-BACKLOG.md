@@ -1,6 +1,6 @@
 # NBD v0.1.0 — M2 Production Qualification Backlog
 
-日期：2026-12-06；状态：**OPEN / R09 代表性实机验收完成，R10 实施审核准备，未获生产准入。**  
+日期：2026-12-07；状态：**OPEN / R12 成果冻结，R11 Unlock E2 通过，未获生产准入。**  
 基准：[M1 冻结声明](M1-WORKING-PROTOTYPE.md)，产品 SHA c923c60050e419240ae24e6c3dd7ecede2d3fcac。权威范围来自 [实施与验收计划 §10、§11](IMPLEMENTATION-AND-VALIDATION.md) 及 [技术约束](TECHNICAL-CONSTRAINTS.md)。本台账更新已获证据与剩余准入条件，不重新定义 K 或业务契约，也不承诺全部专题在一个轮次完成。
 
 ## 1. Q01～Q12 准入台账
@@ -71,3 +71,7 @@ R05 三份保护仍携带旧 Epoch e906ae3975b44474a6b87a50aa50bf84，重启后�
 ## 8. R10 增量证据
 
 [R10 实机回执](R10-LIVE-VALIDATION-2026-12-06.md)：7 PASS、8/8 COMPLETE，累计29个不同用例。Q03 活跃 QEMU 正常/异常退出的原生队列证据支持被动 Unlock；竞争仅 Admission 获胜方向。Q04 无关资源路径故障、Q08 旧心跳、Q09 跨真实期限 R、Q06 遗留 Held 均有 E2。Q07 正式进入 R11，不关闭 Q，不改变 E3/生产门槛。11041/11085 新固定历史保护。
+
+## 9. R11/R12 冻结及剩余资格
+
+[R11 实机回执](R11-LIVE-VALIDATION-2026-12-07.md)：4 PASS、5/5 COMPLETE、四种人工解除；产品冻结 b72dc699430b870bc46cbc18933e64ab2e6c4360（M1 证据仍归 c923c60）。用户确认方案 A：Unlock 与 Publish 严格独立。32项 E1；累计37次 PASS、33个不同用例，跨两个产品底本，不等同最终候选全矩阵。R11-F01 为部署工具中断诊断；R12 仅工具补强，待离线/后续实机回归。八份历史保护不变。具体 Q01–Q12 差距、审计保留、目标平台与迁移门槛见 [R12 冻结及最终资格收敛](R12-FREEZE-AND-QUALIFICATION.md)。所有 Q 仍 OPEN，未宣布 E3。
