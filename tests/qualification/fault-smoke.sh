@@ -342,8 +342,17 @@ case_unlock_refusals() {
     blocked_fixture
     local before; before=$(sha256sum "$p" "$d/ownership" "$d/publication" "$d/$sid.state" "$d/runs/$run.state")
     reject unlock_cmd "$sid"
-    local nonroot_rc=0
-    runuser -u nobody -- "$srv" unlock 10921 > "$tmp/nonroot.out" 2>&1 || nonroot_rc=$?
+    local nonroot_rc=0 probe
+    # CI checkout ancestors may deny traversal to nobody. Test the exact same
+    # code in a readable isolated directory, not the checkout permissions.
+    probe=$(mktemp -d /tmp/nbd-nonroot.XXXXXXXX)
+    chmod 755 "$probe"
+    install -m 755 "$srv" "$probe/nbd-server"
+    install -m 644 "$(dirname "$srv")/nbd-resource.sh" "$(dirname "$srv")/nbd-observer.sh" "$probe/"
+    runuser -u nobody -- "$probe/nbd-server" unlock 10921 > "$tmp/nonroot.out" 2>&1 || nonroot_rc=$?
+    cat "$tmp/nonroot.out"
+    rm -- "$probe/nbd-server" "$probe/nbd-resource.sh" "$probe/nbd-observer.sh"
+    rmdir -- "$probe"
     [[ $nonroot_rc == 1 ]] && grep -Fq root_required "$tmp/nonroot.out"
     MOCK_JOB=19 reject unlock_cmd
     MOCK_MAIN=123 reject unlock_cmd
